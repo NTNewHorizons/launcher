@@ -1,11 +1,15 @@
 # NTNH Launcher
 
+[Website](https://ntnewhorizons.com) | [NTNH modpack](https://github.com/NTNewHorizons/NTNH) | [CurseForge](https://www.curseforge.com/minecraft/modpacks/ntnewhorizons) | [Trailer](https://www.youtube.com/watch?v=vRPZX2XQVxk) | [Discord](https://discord.gg/wtNVzeE5QB)
+
+[![Watch the Nuclear Tech: New Horizons trailer](https://img.youtube.com/vi/vRPZX2XQVxk/maxresdefault.jpg)](https://www.youtube.com/watch?v=vRPZX2XQVxk)
+
 A Windows installer and launcher for Nuclear Tech: New Horizons. It is one Go program with its page (HTML, CSS and
 JavaScript) built in, shown in a WebView2 window. Prism Launcher runs underneath for sign-in and starting the game.
 
 ## Download
 
-Get `NTNH-Launcher.zip` from the Releases page, take `NTNH Launcher.exe` out of it and open it. You need Windows 10 or 11
+Get `NTNH-Launcher.zip` from the [Releases page](https://github.com/NTNewHorizons/launcher/releases), take `NTNH Launcher.exe` out of it and open it. You need Windows 10 or 11
 and a Microsoft account that owns Minecraft: Java Edition. Windows may warn that the file is not signed: press More info,
 then Run anyway.
 
