@@ -26,9 +26,10 @@ type Settings struct {
 	SlideSeconds    int    `json:"slideSeconds"`
 	Still           bool   `json:"still"` // no slow camera movement on the background
 	ExtraJavaArgs   string `json:"extraJavaArgs"`
-	Account         string `json:"account,omitempty"` // which signed-in player to use
-	Testing         bool   `json:"testing,omitempty"` // use the separate copy for test versions
-	Modern          *bool  `json:"modern,omitempty"`  // unset means yes
+	Account         string `json:"account,omitempty"`        // which signed-in player to use
+	AccountOffline  bool   `json:"accountOffline,omitempty"` // the picked one is the offline account of that name
+	Testing         bool   `json:"testing,omitempty"`        // use the separate copy for test versions
+	Modern          *bool  `json:"modern,omitempty"`         // unset means yes
 	DisclaimerShown bool   `json:"-"`
 }
 
@@ -117,6 +118,7 @@ type App struct {
 	files map[string]FileSum // every file the installed pack version shipped
 	task  *Task
 	tmu   sync.Mutex
+	accMu sync.Mutex // held from reading accounts.json to writing it back
 	mods  modCache
 	upd   updateCache
 	rel   releaseCache

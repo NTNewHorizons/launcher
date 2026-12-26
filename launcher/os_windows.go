@@ -288,7 +288,7 @@ func running(root string) (engine, game bool) {
 	pre := strings.ToLower(root) + `\`
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		n := strings.ToLower(windows.UTF16ToString(e.ExeFile[:]))
-		if n != eng.exe && n != "java.exe" && n != "javaw.exe" {
+		if !isEngine(n) && n != "java.exe" && n != "javaw.exe" {
 			continue
 		}
 		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID)
@@ -300,7 +300,7 @@ func running(root string) (engine, game bool) {
 		err = windows.QueryFullProcessImageName(h, 0, &buf[0], &l)
 		windows.CloseHandle(h)
 		if err == nil && strings.HasPrefix(strings.ToLower(windows.UTF16ToString(buf[:l])), pre) {
-			if n == eng.exe {
+			if isEngine(n) {
 				engine = true
 			} else {
 				game = true
@@ -310,9 +310,17 @@ func running(root string) (engine, game bool) {
 	return
 }
 
+// isEngine also knows the Prism Launcher of older installs, which may still run when it is replaced.
+func isEngine(exe string) bool {
+	return strings.EqualFold(exe, eng.exe) || strings.EqualFold(exe, oldEngineExe)
+}
+
+func engineOf(root, path string) bool {
+	return isEngine(filepath.Base(path)) && strings.EqualFold(filepath.Dir(path), filepath.Join(root, "engine"))
+}
+
 // endEngine ends the engine started from this install, and nothing else.
 func endEngine(root string) {
-	want := filepath.Join(root, "engine", eng.exe)
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return
@@ -321,7 +329,7 @@ func endEngine(root string) {
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), eng.exe) {
+		if !isEngine(windows.UTF16ToString(e.ExeFile[:])) {
 			continue
 		}
 		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, e.ProcessID)
@@ -330,7 +338,7 @@ func endEngine(root string) {
 		}
 		buf := make([]uint16, 1024)
 		l := uint32(len(buf))
-		if windows.QueryFullProcessImageName(h, 0, &buf[0], &l) == nil && strings.EqualFold(windows.UTF16ToString(buf[:l]), want) {
+		if windows.QueryFullProcessImageName(h, 0, &buf[0], &l) == nil && engineOf(root, windows.UTF16ToString(buf[:l])) {
 			windows.TerminateProcess(h, 0)
 			windows.WaitForSingleObject(h, 3000)
 		}
@@ -349,10 +357,9 @@ var enumWindows struct {
 	cb    uintptr
 }
 
-// engineWindow tells whether Prism from this install shows a window.
+// engineWindow tells whether the engine from this install shows a window.
 func engineWindow(root string) bool {
-	want := filepath.Join(root, "engine", eng.exe)
-	return windowOf(func(p string) bool { return strings.EqualFold(p, want) })
+	return windowOf(func(p string) bool { return engineOf(root, p) })
 }
 
 func isGame(root, exe string) bool {

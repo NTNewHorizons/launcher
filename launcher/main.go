@@ -279,7 +279,8 @@ func (a *App) routes(m map[string]apiFunc) {
 		defer a.mu.Unlock()
 		out["installed"], out["root"], out["version"] = a.installed() || a.test, a.root, a.st.PackVersion
 		out["settings"], out["last"], out["undo"] = a.st.Settings, a.st.Last, a.st.Undo
-		out["player"], out["accounts"], out["crash"] = a.player(), a.accountNames(), a.crash
+		p := a.player()
+		out["player"], out["playerOffline"], out["accounts"], out["crash"] = p.name, p.offline, a.shownAccounts(), a.crash
 		return out, nil
 	}
 	m["boot"] = func(r *http.Request, in func(any) error) (any, error) {
@@ -646,6 +647,50 @@ func (a *App) routes(m map[string]apiFunc) {
 	}
 	m["accounts"] = func(r *http.Request, in func(any) error) (any, error) {
 		return nil, a.start("accounts", "Sign in", func(ctx context.Context, t *Task) (any, error) { return a.accounts(ctx, t) })
+	}
+	m["account/add"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct{ Name string }
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := idle(); err != nil {
+			return nil, err
+		}
+		if a.root != "" {
+			if e, _ := running(a.root); e {
+				return nil, errPrismOpen
+			}
+		}
+		if err := a.addOfflineAccount(q.Name); err != nil {
+			return nil, err
+		}
+		return map[string]string{"name": strings.TrimSpace(q.Name)}, nil
+	}
+	m["account/remove"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct{ Name string }
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := idle(); err != nil {
+			return nil, err
+		}
+		if a.root != "" {
+			if e, _ := running(a.root); e {
+				return nil, errPrismOpen
+			}
+		}
+		name := strings.TrimSpace(q.Name)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		p := a.player()
+		if err := a.removeOfflineAccount(name); err != nil {
+			return nil, err
+		}
+		if a.st.Settings.Account == name && p.offline {
+			a.st.Settings.Account, a.st.Settings.AccountOffline = "", false
+			return nil, a.save()
+		}
+		return nil, nil
 	}
 	m["settings"] = func(r *http.Request, in func(any) error) (any, error) {
 		a.mu.Lock()
