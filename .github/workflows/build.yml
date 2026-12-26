@@ -27,23 +27,63 @@ jobs:
       - name: Test
         working-directory: launcher
         run: go vet . && go test .
-      - name: Build
+      - name: Test the Linux version
+        working-directory: launcher
+        run: go vet -tags release . && go test -tags release .
+      - name: Build for Windows
         working-directory: launcher
         env:
           GOOS: windows
           GOARCH: amd64
         run: go build -trimpath -ldflags "-s -w -H=windowsgui" -o "../NTNH Launcher.exe" .
+      - name: Build for Linux
+        run: sh build-linux.sh
       - name: Package
         run: |
           zip NTNH-Launcher.zip "NTNH Launcher.exe" "Read me.txt"
-          sha256sum NTNH-Launcher.zip "NTNH Launcher.exe"
-      - uses: actions/upload-artifact@v4
+          tar czf NTNH-Launcher-Linux.tar.gz ntnh-launcher
+          sha256sum NTNH-Launcher.zip "NTNH Launcher.exe" NTNH-Launcher-Linux.tar.gz ntnh-launcher
+      - uses: actions/upload-artifact@v7
         with:
-          name: NTNH-Launcher
-          path: NTNH-Launcher.zip
+          path: NTNH Launcher.exe
+          archive: false # otherwise GitHub puts it in a zip of its own
+      - uses: actions/upload-artifact@v7
+        with:
+          path: NTNH-Launcher-Linux.tar.gz
+          archive: false
       - name: Add to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" NTNH-Launcher.zip --clobber
+        run: gh release upload "$TAG" NTNH-Launcher.zip NTNH-Launcher-Linux.tar.gz --clobber
+
+  mac:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    env:
+      GOFLAGS: -mod=mod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: false
+      - name: Test
+        working-directory: launcher
+        run: go vet -tags release . && go test -tags release .
+      - name: Build
+        run: |
+          sh build-mac.sh
+          shasum -a 256 NTNH-Launcher-Mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: NTNH-Launcher-Mac.zip
+          archive: false
+      - name: Add to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" NTNH-Launcher-Mac.zip --clobber
