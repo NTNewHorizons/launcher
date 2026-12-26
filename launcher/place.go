@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -25,10 +26,10 @@ func placeFor(p string) (*Place, error) {
 	if l, err := os.ReadDir(p); !mine(p) && !strings.EqualFold(filepath.Base(p), appName) && (err == nil && len(l) > 0 || filepath.Dir(p) == p) {
 		p = filepath.Join(p, appName)
 	}
-	if strings.ContainsAny(p, "!;") {
-		return nil, errors.New("Minecraft does not start from a folder with ! or ; in its name. Pick another one.")
+	if strings.ContainsAny(p, "!"+string(filepath.ListSeparator)) || strings.Contains(p, ";") {
+		return nil, errors.New("Minecraft does not start from a folder with !, ; or : in its name. Pick another one.")
 	}
-	if len([]rune(p)) > 85 { // the pack's own files are up to 170 more, and Windows stops at 260
+	if runtime.GOOS == "windows" && len([]rune(p)) > 85 { // the pack's own files are up to 170 more, and Windows stops at 260
 		return nil, errors.New("That folder is too deep. Windows limits how long a path can be, so pick one closer to the drive.")
 	}
 	if sys := os.Getenv("SystemRoot"); sys != "" && inside(p, sys) {
@@ -46,7 +47,7 @@ func placeFor(p string) (*Place, error) {
 	}
 	f, err := os.CreateTemp(at, "ntnh-test-*")
 	if err != nil {
-		return nil, errors.New("Windows does not let the launcher write there. Pick another folder.")
+		return nil, errors.New("The launcher is not allowed to write there. Pick another folder.")
 	}
 	f.Close()
 	os.Remove(f.Name())

@@ -225,7 +225,7 @@ func (a *App) putFirst(p account) error {
 // clearLeftover ends an engine that runs unseen with no game, such as one left from a sign-in during which the
 // launcher was closed. Until it ends, the launcher would take it for a game that is starting.
 func (a *App) clearLeftover() {
-	for i := 0; i < 8; i++ {
+	for i := 0; i < leftoverWait; i++ {
 		if e, g := running(a.root); !e || g || engineWindow(a.root) {
 			return
 		}
@@ -296,7 +296,7 @@ func (a *App) signIn(ctx context.Context, t *Task) (bool, error) {
 		args = args[:2]
 		t.Stage("In "+eng.name+", click the account name in the top right, then Manage Accounts, then Add Microsoft", "", 0)
 	} else {
-		t.Stage("Waiting for you to sign in with Microsoft, in the window that just opened", "", 0)
+		t.Stage("Waiting for you to sign in with Microsoft, in the window that just opened"+signInHint, "", 0)
 	}
 	cmd := exec.Command(a.engineExe(), args...)
 	cmd.Dir = filepath.Join(a.root, "engine")
@@ -319,7 +319,7 @@ wait:
 			time.Sleep(1500 * time.Millisecond) // lets it finish writing
 			break
 		}
-		if engineWindow(a.root) {
+		if engineOpen(a.root) {
 			shown, last = true, time.Now()
 		} else if shown && time.Since(last) > 4*time.Second || !shown && time.Since(begin) > 30*time.Second {
 			break // closed without signing in, or it never came up

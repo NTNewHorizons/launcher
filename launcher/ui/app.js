@@ -163,7 +163,7 @@ const accounts = tryit(async () => {
     [[l.length ? 'Microsoft accounts' : 'Sign in with Microsoft', 1, l.length ? null : 'main'], ['Done', 0, l.length ? 'main' : null]]);
   if (v) await api('accounts', {});
 });
-let seenCrash = 0;
+let seenCrash = 0, seenNote = 0;
 // Runs the setting and the mod file together, and asks first when other mods depend on it.
 const setModern = tryit(async on => {
   await loadMods();
@@ -188,6 +188,7 @@ async function poll() {
       if (wasPlaying && !S.playing && page === 'home') refresh(); else if (page === 'home' || page === 'update') draw(); else if (page === 'config') refresh();
     }
     wasPlaying = S.playing;
+    if (S.note && S.note.id > seenNote) { seenNote = S.note.id; toast(S.note.text); if (page === 'mods') { await loadMods(); draw(); } }
     if (S.crash && S.crash.at !== seenCrash && !$('dialog[open]')) { seenCrash = S.crash.at; crashed(S.crash); }
     job();
   } catch (e) { toast(e.message, true); }
@@ -332,7 +333,7 @@ pages.setup = () => {
         f || d ? h('p.dim', { style: 'margin-top:6px;overflow-wrap:anywhere' }, (f || d).path) : null, f && f.found ? h('p', 'NTNH is already in this folder, so it will be used as it is.') : null, small ? h('p.bad', 'This drive is nearly full. The pack needs about 5 GB.') : null),
       f && f.found ? null : inst.setup ? h('div', h('h3', 'Setup from ' + (inst.setup.name || 'a friend')), partsList(inst.setup, inst), h('button.link', { onclick: () => { inst.setup = null; draw(); } }, 'Install without it'))
         : h('div', h('h3', 'Got a setup file?'), h('p.dim', 'From a friend. It copies the mods and settings. You can also do this later.'), h('div.tools', { style: 'margin-top:8px' }, openers(s => { inst.setup = s; inst.parts = null; draw(); }))),
-      f && f.found ? null : h('label.opt', h('span', h('b', 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
+      f && f.found ? null : h('label.opt', h('span', h('b', boot.linux ? 'Put it in the app menu' : 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
       h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d && !f, onclick: tryit(async () => { await api('install', { drive: inst.drive, folder: f ? f.path : '', setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); if (f && f.found) { S = await api('state'); frame(); await refresh(); if (inst.setup) offer(inst.setup); } }) }, S.root ? 'Continue' : f && f.found ? 'Use it' : 'Install'))));
 };
 
@@ -378,8 +379,8 @@ const setMod = tryit(async (m, on) => {
 function addPage() {
   const bar = (name, sub, f) => h('button.row.way', { type: 'button', onclick: f }, h('div', h('div.name', name), h('div.sub', sub)));
   return plate('Add mods', null, h('button.btn.small', { onclick: () => { found = null; draw(); } }, 'Back to my mods'), h('div',
-    bar('Download from Modrinth', 'Press Download on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'Modrinth' }))),
-    bar('Download from CurseForge', 'Press Download or Install on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'CurseForge' }))),
+    bar('Download from Modrinth', boot.linux ? 'Opens in your browser. A 1.7.10 mod you download there is added by itself.' : 'Press Download on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'Modrinth' }))),
+    bar('Download from CurseForge', boot.linux ? 'Opens in your browser. A 1.7.10 mod you download there is added by itself.' : 'Press Download or Install on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'CurseForge' }))),
     bar('Open mods folder', 'Put any mod .jar file in here to add it.', () => open('mods'))));
 }
 // a mod that was put in the folder shows up as soon as the player is back in the launcher
@@ -587,7 +588,7 @@ let others = null, bring = { worlds: true, mods: true, settings: true, packs: tr
 pages.settings = () => {
   const s = S.settings, max = Math.max(4096, Math.min(16384, Math.floor(S.totalRam * .75 / 512) * 512));
   const out = h('b.num', gb(s.ram));
-  const tip = r => r < 4096 ? 'Low for this pack. Expect stutter.' : r > S.totalRam * .6 ? 'This leaves little for Windows.' : 'Good for this pack.';
+  const tip = r => r < 4096 ? 'Low for this pack. Expect stutter.' : r > S.totalRam * .6 ? 'This leaves little for the rest of your computer.' : 'Good for this pack.';
   const hint = h('p.dim', tip(s.ram));
   return plate('Settings', null, null,
     h('div', h('h2', 'Memory for the game'), h('div', { style: 'display:flex;gap:16px;align-items:center;margin-top:6px' }, h('input', { type: 'range', min: 2048, max, step: 512, value: Math.min(s.ram, max), 'aria-label': 'Memory', oninput: e => { out.textContent = gb(+e.target.value); hint.textContent = tip(+e.target.value); }, onchange: e => setOpt('ram', +e.target.value) }), out), hint),
@@ -955,6 +956,7 @@ document.addEventListener('contextmenu', e => { if (!/INPUT|TEXTAREA/.test(e.tar
     [boot, S] = await Promise.all([api('boot'), api('state')]);
   } catch (e) { return toast(e.message, true); }
   if (S.task && S.task.finished) seenTask = S.task.id;
+  if (S.note) seenNote = S.note.id;
   if (boot.setup && !S.installed) inst.setup = boot.setup;
   order = boot.backgrounds.sort(() => Math.random() - .5);
   slide(true); slideAgain();

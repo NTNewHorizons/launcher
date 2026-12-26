@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -133,6 +134,7 @@ func (a *App) handler(host, token string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		a.asked.Store(time.Now().Unix())
 		if name, ok := strings.CutPrefix(p, "api/"); ok {
 			f := api[name]
 			if f == nil {
@@ -282,12 +284,13 @@ func (a *App) routes(m map[string]apiFunc) {
 		out["beta"] = a.onBeta()
 		out["installed"], out["root"], out["version"] = a.installed() || a.test, a.root, a.st.PackVersion
 		out["settings"], out["last"], out["undo"] = a.st.Settings, a.st.Last, a.st.Undo
+		out["note"] = a.drop.last()
 		p := a.player()
 		out["player"], out["playerOffline"], out["accounts"], out["crash"] = p.name, p.offline, a.shownAccounts(), a.crash
 		return out, nil
 	}
 	m["boot"] = func(r *http.Request, in func(any) error) (any, error) {
-		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives()}
+		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives(), "linux": runtime.GOOS == "linux"}
 		if pendingFile != "" {
 			if b, err := os.ReadFile(pendingFile); err == nil && len(b) < 256<<20 {
 				if s, err := openSetup(b); err == nil {
@@ -613,6 +616,7 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		if !a.siteWindow(u) {
 			openPath(u) // no window of our own on this PC: the browser does
+			a.watchDownloads(q.Path)
 		}
 		return nil, nil
 	}

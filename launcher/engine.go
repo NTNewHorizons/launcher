@@ -25,7 +25,17 @@ import (
 //go:embed assets/ntnh-quickjoin.jar
 var quickJoinBytes []byte
 
+// engineURL is set where the engine is not the one in prism.go: on Linux.
+var engineURL func(version string) string
+
 func (a *App) engineExe() string { return filepath.Join(a.root, "engine", eng.exe) }
+
+func engineFrom(b engineBuild) string {
+	if engineURL != nil {
+		return engineURL(b.version)
+	}
+	return b.url()
+}
 
 func (a *App) engineVersionFile() string { return filepath.Join(a.root, "engine", "version.txt") }
 
@@ -70,13 +80,14 @@ func (a *App) getEngine(ctx context.Context, t *Task, have string) error {
 			return nil
 		}
 		t.Stage("Downloading "+eng.name+", which starts the game", "bytes", 0)
-		if err = download(ctx, b.url(), tmp, t.Add); err == nil {
+		if err = download(ctx, engineFrom(b), tmp, t.Add); err == nil {
 			if h, e := hashFile(tmp, sha256.New()); e != nil || !strings.EqualFold(h, b.sum) {
 				return errors.New("the " + eng.name + " download arrived damaged; try again")
 			}
 			if err := unpack(tmp, filepath.Join(a.root, "engine"), eng.exe); err != nil {
 				return err
 			}
+			os.Remove(filepath.Join(a.root, "engine", "portable.txt")) // it is told where its folder is; the start script on Linux would name another
 			return os.WriteFile(a.engineVersionFile(), []byte(b.version+"\n"), 0o644)
 		}
 		var he *httpError
@@ -89,6 +100,9 @@ func (a *App) getEngine(ctx context.Context, t *Task, have string) error {
 
 // unpack extracts a zip, dropping the folders above the file named by anchor.
 func unpack(zipPath, dest, anchor string) error {
+	if isGzip(zipPath) {
+		return unpackTar(zipPath, dest, anchor)
+	}
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -148,7 +162,7 @@ func unpack(zipPath, dest, anchor string) error {
 }
 
 func (a *App) javaExe(v string) string {
-	return filepath.Join(a.root, "java", v, "bin", "javaw.exe")
+	return filepath.Join(a.root, "java", v, "bin", javaFile)
 }
 
 // Java comes straight from Eclipse Temurin's GitHub releases. Asking api.adoptium.net for the newest one first
@@ -178,7 +192,7 @@ func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
 	if h, err := hashFile(tmp, sha256.New()); err != nil || !strings.EqualFold(h, b.sum) {
 		return errors.New("the Java download arrived damaged; try again")
 	}
-	return unpack(tmp, filepath.Join(a.root, "java", v), "bin/javaw.exe")
+	return unpack(tmp, filepath.Join(a.root, "java", v), "bin/"+javaFile)
 }
 
 // modernJava tells whether lwjgl3ify is on, which moves the game to Java 21.

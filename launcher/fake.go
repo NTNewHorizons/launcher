@@ -1,4 +1,4 @@
-//go:build !windows || faketest
+//go:build (!windows && !(linux && release)) || faketest
 
 package main
 

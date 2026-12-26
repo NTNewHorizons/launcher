@@ -132,3 +132,13 @@ Releases are not signed yet. The plan is to apply to the SignPath Foundation's p
 - Releases are built on GitHub from the code in this repository, by `.github/workflows/build.yml`.
 - Every release is approved by hand before it is signed.
 - Committers, reviewers and approvers: the members of the NTNewHorizons organization with write access to this repository.
+
+## Linux
+
+`build-linux.sh` makes `ntnh-launcher`, one program without libraries for 64-bit Intel and AMD computers. The code is in
+`launcher/os_linux.go` and needs the build tag `release`; without it, a build outside Windows is the test version.
+
+- The page opens as a window of its own in Chrome, Chromium, Brave, Edge or Vivaldi, or as a tab in another browser.
+- It downloads Prism Launcher and Java for Linux (fixed versions with SHA-256 checks, in `os_linux.go`).
+- Modrinth and CurseForge open in the browser. For half an hour after that, a 1.7.10 mod that arrives in the Downloads
+  folder is copied into the game.
