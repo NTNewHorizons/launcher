@@ -45,14 +45,31 @@ func placeFor(p string) (*Place, error) {
 	for !exists(at) && filepath.Dir(at) != at {
 		at = filepath.Dir(at)
 	}
-	f, err := os.CreateTemp(at, "ntnh-test-*")
-	if err != nil {
+	if !canWrite(at, at != p) {
 		return nil, errors.New("The launcher is not allowed to write there. Pick another folder.")
+	}
+	var st State
+	return &Place{p, freeSpace(p), readJSON(filepath.Join(p, "launcher", "state.json"), &st) == nil && st.PackVersion != ""}, nil
+}
+
+// canWrite tries to make a file in a folder. With sub it does so in a new folder inside: at the top of a drive, Windows
+// lets players make folders but no files.
+func canWrite(dir string, sub bool) bool {
+	if sub {
+		d, err := os.MkdirTemp(dir, "ntnh-test-*")
+		if err != nil {
+			return false
+		}
+		defer os.Remove(d)
+		dir = d
+	}
+	f, err := os.CreateTemp(dir, "ntnh-test-*")
+	if err != nil {
+		return false
 	}
 	f.Close()
 	os.Remove(f.Name())
-	var st State
-	return &Place{p, freeSpace(p), readJSON(filepath.Join(p, "launcher", "state.json"), &st) == nil && st.PackVersion != ""}, nil
+	return true
 }
 
 func inside(p, dir string) bool {
