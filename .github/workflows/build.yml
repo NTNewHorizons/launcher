@@ -40,9 +40,9 @@ jobs:
         run: sh build-linux.sh
       - name: Package
         run: |
-          zip NTNH-Launcher.zip "NTNH Launcher.exe" "Read me.txt"
+          zip NTNH-Launcher-Windows.zip "NTNH Launcher.exe" "Read me.txt"
           tar czf NTNH-Launcher-Linux.tar.gz ntnh-launcher
-          sha256sum NTNH-Launcher.zip "NTNH Launcher.exe" NTNH-Launcher-Linux.tar.gz ntnh-launcher
+          sha256sum NTNH-Launcher-Windows.zip "NTNH Launcher.exe" NTNH-Launcher-Linux.tar.gz ntnh-launcher
       - uses: actions/upload-artifact@v7
         with:
           path: NTNH Launcher.exe
@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" NTNH-Launcher.zip NTNH-Launcher-Linux.tar.gz --clobber
+        run: gh release upload "$TAG" NTNH-Launcher-Windows.zip NTNH-Launcher-Linux.tar.gz --clobber
 
   mac:
     runs-on: macos-latest
