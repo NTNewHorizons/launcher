@@ -358,7 +358,7 @@ func (a *App) confRead(p string) (*confFile, []byte, error) {
 	}
 	confMu.Lock()
 	defer confMu.Unlock()
-	sum := fmt.Sprint(st.ModTime().UnixNano(), st.Size(), a.st.PackVersion)
+	sum := fmt.Sprint(st.ModTime().UnixNano(), st.Size(), a.now().version)
 	if c, ok := confCache[p]; ok && c.sum == sum {
 		f.items = c.items
 	} else {

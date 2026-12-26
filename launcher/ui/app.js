@@ -318,21 +318,22 @@ pages.home = () => {
 };
 
 // ---- first install ----
-let inst = { drive: '', setup: null, parts: null, shortcut: true };
+let inst = { drive: '', folder: null, setup: null, parts: null, shortcut: true };
 pages.setup = () => {
   if (busy()) return null;
   const ds = boot.drives || [];
   if (!inst.drive && ds.length) inst.drive = (ds.slice().sort((a, b) => (b.free > 12e9) - (a.free > 12e9) || (a.letter === 'C' ? -1 : b.letter === 'C' ? 1 : 0))[0]).letter;
   const d = ds.find(x => x.letter === inst.drive);
-  const small = d && d.free < 6e9;
+  const f = inst.folder, small = f ? f.free > 0 && f.free < 6e9 && !f.found : d && d.free < 6e9;
   return h('section.plate', h('div.head', h('div', h('h1', S.root ? 'Finish installing NTNH' : 'Install NTNH'), h('p.dim', 'One button gets the newest pack from its official GitHub page, plus Java and everything else it needs.'))),
     h('div.scroll.stack',
-      S.root ? h('p', 'The install stopped partway. It continues from where it was.') : h('div', h('h3', 'Where to'), h('div.pick', { style: 'margin-top:6px' }, ds.map(x => h('button', { 'aria-pressed': String(x.letter === inst.drive), onclick: () => { inst.drive = x.letter; draw(); } }, x.letter + ':  ' + bytes(x.free) + ' free'))),
-        d ? h('p.dim', { style: 'margin-top:6px' }, d.path) : null, small ? h('p.bad', 'This drive is nearly full. The pack needs about 5 GB.') : null),
-      inst.setup ? h('div', h('h3', 'Setup from ' + (inst.setup.name || 'a friend')), partsList(inst.setup, inst), h('button.link', { onclick: () => { inst.setup = null; draw(); } }, 'Install without it'))
+      S.root ? h('p', 'The install stopped partway. It continues from where it was.') : h('div', h('h3', 'Where to'), h('div.pick', { style: 'margin-top:6px' }, ds.map(x => h('button', { 'aria-pressed': String(!f && x.letter === inst.drive), onclick: () => { inst.drive = x.letter; inst.folder = null; draw(); } }, x.letter + ':  ' + bytes(x.free) + ' free')),
+          h('button', { 'aria-pressed': String(!!f), onclick: tryit(async () => { const p = await api('folder', {}); if (p.path) { inst.folder = p; draw(); } }) }, 'Pick a folder')),
+        f || d ? h('p.dim', { style: 'margin-top:6px;overflow-wrap:anywhere' }, (f || d).path) : null, f && f.found ? h('p', 'NTNH is already in this folder, so it will be used as it is.') : null, small ? h('p.bad', 'This drive is nearly full. The pack needs about 5 GB.') : null),
+      f && f.found ? null : inst.setup ? h('div', h('h3', 'Setup from ' + (inst.setup.name || 'a friend')), partsList(inst.setup, inst), h('button.link', { onclick: () => { inst.setup = null; draw(); } }, 'Install without it'))
         : h('div', h('h3', 'Got a setup file?'), h('p.dim', 'From a friend. It copies the mods and settings. You can also do this later.'), h('div.tools', { style: 'margin-top:8px' }, openers(s => { inst.setup = s; inst.parts = null; draw(); }))),
-      h('label.opt', h('span', h('b', 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
-      h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d, onclick: tryit(async () => { await api('install', { drive: inst.drive, setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); }) }, S.root ? 'Continue' : 'Install'))));
+      f && f.found ? null : h('label.opt', h('span', h('b', 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
+      h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d && !f, onclick: tryit(async () => { await api('install', { drive: inst.drive, folder: f ? f.path : '', setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); if (f && f.found) { S = await api('state'); frame(); await refresh(); if (inst.setup) offer(inst.setup); } }) }, S.root ? 'Continue' : f && f.found ? 'Use it' : 'Install'))));
 };
 
 // ---- worlds and servers ----
@@ -497,8 +498,12 @@ let sh = { parts: Object.fromEntries(PRE.Everything.map(k => [k, true])), name: 
 function partsList(s, box) {
   const have = PARTS.filter(p => p[3](s) && !(S.testing && p[0] === 'mods'));
   if (!box.parts) box.parts = Object.fromEntries(have.map(p => [p[0], true]));
-  return h('div.grid2', { style: 'margin:8px 0' }, have.map(p => toggle(p[1], summary(p[0], s) || p[2], box.parts[p[0]], v => box.parts[p[0]] = v)));
+  const grid = h('div.grid2', { style: 'margin:8px 0' }, have.map(p => toggle(p[1], summary(p[0], s) || p[2], box.parts[p[0]], v => box.parts[p[0]] = v)));
+  // A mod is a program, so say which ones come along and from whom before anything is downloaded.
+  const get = have.some(p => p[0] === 'mods') ? [...(s.mods.added || []), ...Object.values(s.mods.changed || {}).map(o => ({ ...o.source, path: o.path }))] : [];
+  return get.length ? [grid, h('div', h('h3', 'Mods it downloads'), names(get.map(m => m.path.split('/').pop() + ' from ' + from(m.url))), h('p.dim', 'Only use a setup from someone you trust.'))] : grid;
 }
+function from(u) { const x = new URL(u), p = x.pathname.split('/'); return /github/.test(x.hostname) ? 'github.com/' + p[1] + '/' + p[2] : x.hostname === 'cdn.modrinth.com' ? 'Modrinth' : x.hostname.endsWith('forgecdn.net') ? 'CurseForge' : x.hostname; }
 function summary(k, s) {
   if (k === 'mods') { const m = s.mods, a = (m.added || []).length, c = Object.keys(m.changed || {}).length; return [plural((m.off || []).length, 'mod') + ' off', a && a + ' added', c && plural(c, 'other version')].filter(Boolean).join(', '); }
   if (k === 'config') return plural(s.config.length, 'file') + ' with changes';
@@ -578,7 +583,7 @@ pages.branches = () => plate('Testing settings', S.version ? null : 'Pick what y
   })));
 
 // ---- settings ----
-let others = null, bring = { worlds: true, mods: true, settings: true, packs: true }, credits = false;
+let others = null, bring = { worlds: true, mods: true, settings: true, packs: true };
 pages.settings = () => {
   const s = S.settings, max = Math.max(4096, Math.min(16384, Math.floor(S.totalRam * .75 / 512) * 512));
   const out = h('b.num', gb(s.ram));
@@ -602,8 +607,8 @@ pages.settings = () => {
     h('div', h('h2', { style: 'margin-bottom:8px' }, 'Testing'),
       toggle('Testing mode', S.testing ? S.version ? 'You are on test version ' + S.version + '.' : 'Nothing picked yet.' : 'Play test versions in a separate copy, with its own worlds.', !!S.testing, setTesting, busy() || S.playing || S.engine),
       testing && testing.have && !S.testing ? h('div.tools', { style: 'margin-top:8px' }, h('button.link', { disabled: busy() || S.playing || S.engine, onclick: tryit(async () => { if (await dialog('Delete the testing copy?', h('p', (testing.count ? 'This also deletes the ' + plural(testing.count, 'world') + ' in it. ' : '') + 'Your regular game is not touched. You can set up a new testing copy at any time.'), [['Cancel', false, 'main'], ['Delete it', true]])) await api('testing/delete', {}); }) }, 'Delete the testing copy')) : null),
-    h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/UsBBgpJsqw') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com') }, 'NTNH website'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
-    h('p.dim', 'NTNH Launcher ' + S.launcher + ', a fan-made launcher. Nuclear Tech: New Horizons and its artwork are by Bufka2011 and the NTNH team. ' + S.engineName + ' (GPL-3.0) runs underneath and handles sign-in. LWJGL3ify is by eigenraven and the GTNH team. Not made or endorsed by Mojang or Microsoft.'));
+    h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/wtNVzeE5QB') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com/') }, 'NTNH website'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
+    h('p.dim', 'NTNH Launcher ' + S.launcher + ', a fan-made launcher. Nuclear Tech: New Horizons and its artwork are by Bufka2011 and the NTNH team. ' + S.engineName + ' (GPL-3.0) runs underneath and handles sign-in. LWJGL3ify is by eigenraven and the GTNH team. Not made or endorsed by Mojang or Microsoft. ', h('button.link', { onclick: tryit(async () => { const l = await api('licenses'); await dialog('Licenses', h('p', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, l.text), [['Close', 0, 'main']]); }) }, 'Licenses')));
 };
 
 // ---- mod config ----

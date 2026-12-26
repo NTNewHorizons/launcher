@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 )
 
 // ModInfo is what a mod file says about itself.
@@ -358,5 +357,3 @@ func prettyStem(p string) string {
 	}
 	return s
 }
-
-func now() time.Time { return time.Now() }

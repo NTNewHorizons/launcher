@@ -53,3 +53,6 @@ func drives() []Drive {
 }
 func installRoot(l string) string { return filepath.Join(os.Getenv("NTNH_HOME"), "NTNH Launcher") }
 func instanceFolders() []string   { return []string{filepath.Join(os.Getenv("NTNH_HOME"), "Instances")} }
+
+func localFolder(p string) bool                       { return true }
+func pickFolder(a *App, title string) (string, error) { return os.Getenv("NTNH_PICK"), nil }

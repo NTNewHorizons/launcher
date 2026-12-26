@@ -125,7 +125,9 @@ func packSources(ctx context.Context, tag string) (map[string]*Source, error) {
 	}
 	m := map[string]*Source{}
 	for _, s := range l {
-		m[s.Path] = s
+		if s != nil {
+			m[s.Path] = s
+		}
 	}
 	return m, nil
 }
@@ -707,7 +709,7 @@ func (a *App) commit(label string, changes []change, t *Task, apply func()) erro
 		if c.rel != "" && exists(a.disk(c.rel)) && a.disk(c.rel) != c.staged && !contains(rm, c.rel) {
 			rm = append(append([]string{}, rm...), c.rel)
 		}
-		if c.staged != "" && strings.HasPrefix(c.staged, a.game()) {
+		if c.staged != "" && strings.HasPrefix(c.staged, a.game()+string(filepath.Separator)) {
 			// Renaming inside the game folder: undo by copying it back.
 			r, _ := filepath.Rel(a.game(), c.staged)
 			rm = append(append([]string{}, rm...), filepath.ToSlash(r))

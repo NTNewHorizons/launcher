@@ -232,7 +232,7 @@ type sharePreview struct {
 // makeSetup collects the chosen parts.
 func (a *App) makeSetup(ctx context.Context, name string, parts map[string]bool) (*sharePreview, error) {
 	pr := &sharePreview{Left: []string{}, Private: []string{}, Hidden: []string{}, Home: []string{}}
-	s := &Setup{Format: 1, Name: clip(strings.TrimSpace(name), 40), Pack: a.st.PackVersion, Made: time.Now().UTC().Truncate(time.Second)}
+	s := &Setup{Format: 1, Name: clip(strings.TrimSpace(name), 40), Pack: a.now().version, Made: time.Now().UTC().Truncate(time.Second)}
 	pr.Setup = s
 	if parts["mods"] {
 		s.Mods = &ModSet{Off: []string{}, Changed: map[string]Override{}}
@@ -420,6 +420,9 @@ func packSetup(s *Setup) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// A setup with every setting changed is well under a megabyte.
+const maxSetup = 64 << 20
+
 var errSetup = errors.New("This is not an NTNH setup. Ask for the .ntnh file again, or copy the whole code.")
 
 // openSetup reads a shared file or code and throws out anything that does not belong in one.
@@ -436,9 +439,12 @@ func openSetup(b []byte) (*Setup, error) {
 	if err != nil {
 		return nil, errSetup
 	}
-	j, err := io.ReadAll(io.LimitReader(g, 512<<20))
+	j, err := io.ReadAll(io.LimitReader(g, maxSetup+1))
 	if err != nil {
 		return nil, errSetup
+	}
+	if len(j) > maxSetup {
+		return nil, errors.New("This setup is far too large to be real, so it was not opened.")
 	}
 	var s Setup
 	if json.Unmarshal(j, &s) != nil || s.Format < 1 {
