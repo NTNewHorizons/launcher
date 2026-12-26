@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.9.6"
+const launcherVersion = "2.0"
 
 type Settings struct {
 	RAM             int    `json:"ram"` // MB
@@ -29,6 +29,7 @@ type Settings struct {
 	Account         string `json:"account,omitempty"`        // which signed-in player to use
 	AccountOffline  bool   `json:"accountOffline,omitempty"` // the picked one is the offline account of that name
 	Testing         bool   `json:"testing,omitempty"`        // use the separate copy for test versions
+	NoBackup        bool   `json:"noBackup,omitempty"`       // do not back up worlds before the pack changes
 	Modern          *bool  `json:"modern,omitempty"`         // unset means yes
 	DisclaimerShown bool   `json:"-"`
 }
@@ -101,6 +102,7 @@ type State struct {
 	Shortcut    bool                 `json:"shortcut"`
 	CalmLoading string               `json:"calmLoading,omitempty"` // pack version whose loading screen was set for modern Java
 	IconOff     bool                 `json:"iconOff,omitempty"`     // the window icon was switched off for modern Java
+	Low         *LowEnd              `json:"low,omitempty"`         // set while Low-end PC mode is on
 	Lists       []string             `json:"lists,omitempty"`       // list settings the player changed: "file\nkey"
 }
 

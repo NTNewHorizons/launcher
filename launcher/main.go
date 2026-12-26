@@ -94,6 +94,7 @@ func main() {
 	}
 	if a.root != "" {
 		go a.clearLeftover()
+		a.returnWorld()
 	}
 	go a.watchHung()
 	showWindow(a, base)
@@ -163,6 +164,9 @@ func (a *App) handler(host, token string) http.Handler {
 }
 
 func (a *App) serveFile(w http.ResponseWriter, r *http.Request, p string) {
+	if a.serveShot(w, r, p) {
+		return
+	}
 	if n, ok := strings.CutPrefix(p, "bg/"); ok {
 		w.Header().Set("Content-Type", picture(n))
 		w.Header().Set("Cache-Control", "max-age=86400")
@@ -285,7 +289,7 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		out["beta"] = a.onBeta()
 		out["installed"], out["root"], out["version"] = a.installed() || a.test, a.root, a.st.PackVersion
-		out["settings"], out["last"], out["undo"] = a.st.Settings, a.st.Last, a.st.Undo
+		out["settings"], out["last"], out["undo"], out["low"] = a.st.Settings, a.st.Last, a.st.Undo, a.st.Low != nil
 		out["note"] = a.drop.last()
 		p := a.player()
 		out["player"], out["playerOffline"], out["accounts"], out["crash"] = p.name, p.offline, a.shownAccounts(), a.crash
@@ -465,7 +469,10 @@ func (a *App) routes(m map[string]apiFunc) {
 		})
 	}
 	m["update"] = func(r *http.Request, in func(any) error) (any, error) {
-		var q struct{ Tag string }
+		var q struct {
+			Tag      string
+			NoBackup bool // the player chose to go on without
+		}
 		in(&q)
 		if !a.installed() {
 			return nil, errors.New("NTNH is not installed yet.")
@@ -475,6 +482,11 @@ func (a *App) routes(m map[string]apiFunc) {
 			rel, err := a.pickRelease(ctx, q.Tag, nil)
 			if err != nil {
 				return nil, err
+			}
+			if !q.NoBackup {
+				if err := a.backupAll(ctx, t); err != nil {
+					return nil, err
+				}
 			}
 			rep, err := a.installPack(ctx, t, rel)
 			if err == nil {
@@ -535,7 +547,14 @@ func (a *App) routes(m map[string]apiFunc) {
 		})
 	}
 	m["undo"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct{ NoBackup bool }
+		in(&q)
 		return nil, a.start("undo", "Undoing the last change", func(ctx context.Context, t *Task) (any, error) {
+			if !q.NoBackup && a.undoVersion() != a.now().version {
+				if err := a.backupAll(ctx, t); err != nil {
+					return nil, err
+				}
+			}
 			t.mu.Lock()
 			t.noStop = true
 			t.mu.Unlock()
@@ -874,6 +893,22 @@ func (a *App) routes(m map[string]apiFunc) {
 		return nil, nil
 	}
 	confAPI(a, m, idle)
+	a.backupRoutes(m)
+	a.crashRoutes(m)
+	a.shotRoutes(m)
+	m["lowend"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct{ On bool }
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := idle(); err != nil {
+			return nil, err
+		}
+		if !a.installed() {
+			return nil, errors.New("NTNH is not installed yet.")
+		}
+		return nil, a.setLowEnd(q.On)
+	}
 	_ = bg
 }
 
