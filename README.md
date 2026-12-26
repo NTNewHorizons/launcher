@@ -9,9 +9,9 @@ JavaScript) built in, shown in a WebView2 window. Prism Launcher runs underneath
 
 ## Download
 
-Get `NTNH-Launcher.zip` from the [Releases page](https://github.com/NTNewHorizons/launcher/releases), take `NTNH Launcher.exe` out of it and open it. You need Windows 10 or 11
-and a Microsoft account that owns Minecraft: Java Edition. Windows may warn that the file is not signed: press More info,
-then Run anyway.
+Get `NTNH-Launcher.zip` from the [Releases page](https://github.com/NTNewHorizons/launcher/releases), take `NTNH Launcher.exe` out of it and open it. You need Windows 10 or 11.
+You can sign in with a Microsoft account that owns Minecraft: Java Edition, or add an offline account in the launcher.
+Windows may warn that the file is not signed: press More info, then Run anyway.
 
 To remove it, delete the `NTNH Launcher` folder you installed to (this also deletes the worlds in it), its shortcuts, and
 the `NTNH Launcher Data` folder in `%LOCALAPPDATA%`.
@@ -88,9 +88,9 @@ item names to `ntnh-names.txt`, which the config editor shows in recipes. It is 
 - `modrinth.com`, `www.curseforge.com`: shown in the launcher's Add mods window
 - the servers in the list, to show who is online
 
-There are no statistics, no tracking and no server of its own. Sign-in happens inside Prism Launcher; the launcher only
-reads the account names from `accounts.json`. The page talks to the program over 127.0.0.1 with a random address that is
-new on every start.
+There are no statistics, no tracking and no server of its own. Sign-in happens inside Prism Launcher; the launcher reads
+the account names from `accounts.json` and can add or remove offline accounts in it. The page talks to the program over
+127.0.0.1 with a random address that is new on every start.
 
 ## Licenses
 

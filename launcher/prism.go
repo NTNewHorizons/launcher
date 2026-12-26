@@ -1,6 +1,6 @@
 package main
 
-// eng is Prism Launcher, the program that signs in and starts the game.
+// eng is Prism Launcher (Cracked fork), the program that signs in and starts the game.
 var eng = struct {
 	name, exe, cfg string
 	urls           []string
@@ -10,7 +10,7 @@ var eng = struct {
 }
 
 func prismURL(v string) string {
-	return "https://github.com/PrismLauncher/PrismLauncher/releases/download/" + v + "/PrismLauncher-Windows-MinGW-w64-Portable-" + v + ".zip"
+	return "https://github.com/Diegiwg/PrismLauncher-Cracked/releases/download/" + v + "/PrismLauncher-Windows-MinGW-w64-Portable-" + v + ".zip"
 }
 
 const appName = "NTNH Launcher"

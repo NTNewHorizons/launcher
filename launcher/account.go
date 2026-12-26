@@ -1,19 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
 type account struct {
-	name   string // empty when the account has no Minecraft name
-	active bool
+	name    string // empty when the account has no Minecraft name
+	offline bool
+	active  bool
 }
 
 type accountFile struct {
@@ -34,19 +42,184 @@ func (a *App) accountFile() (f accountFile) {
 	return
 }
 
-// accountList is the Microsoft accounts. Any other kind can not show that its player owns the game.
+// accountList is the Microsoft and offline accounts. Other kinds are left for the engine.
 func (a *App) accountList() (l []account) {
 	for _, x := range a.accountFile().Accounts {
-		if x.Type != "MSA" {
+		if x.Type != "MSA" && x.Type != "Offline" {
 			continue
 		}
 		n := x.Profile.Name
 		if !playerName.MatchString(n) {
 			n = ""
 		}
-		l = append(l, account{n, x.Active})
+		l = append(l, account{n, x.Type == "Offline", x.Active})
 	}
 	return
+}
+
+// offlineUUID is the UUID Minecraft and Prism Launcher give an offline name: a version 3 UUID of
+// "OfflinePlayer:<name>".
+func offlineUUID(name string) string {
+	sum := md5.Sum([]byte("OfflinePlayer:" + name))
+	sum[6] = sum[6]&0x0f | 0x30
+	sum[8] = sum[8]&0x3f | 0x80
+	return hex.EncodeToString(sum[:])
+}
+
+func accountEntry(v any) (kind, name string, active bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	kind, _ = m["type"].(string)
+	active, _ = m["active"].(bool)
+	if p, ok := m["profile"].(map[string]any); ok {
+		name, _ = p["name"].(string)
+	}
+	return
+}
+
+// accountsJSON reads the whole engine account file so changes keep everything else in it.
+func (a *App) accountsJSON() (map[string]any, error) {
+	if a.root == "" {
+		return nil, errors.New("No install folder was chosen yet.")
+	}
+	p := filepath.Join(a.root, "accounts.json")
+	b, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	root := map[string]any{}
+	if len(bytes.TrimSpace(b)) > 0 {
+		if err := json.Unmarshal(b, &root); err != nil || root == nil {
+			return nil, errors.New("The accounts file could not be read. Open Prism Launcher to fix it.")
+		}
+	}
+	if _, ok := root["formatVersion"]; !ok {
+		root["formatVersion"] = 3
+	}
+	if v, ok := root["accounts"]; ok {
+		if _, ok := v.([]any); !ok {
+			return nil, errors.New("The accounts file could not be read. Open Prism Launcher to fix it.")
+		}
+	} else {
+		root["accounts"] = []any{}
+	}
+	return root, nil
+}
+
+// addOfflineAccount adds an offline account in the same form Prism Launcher writes.
+func (a *App) addOfflineAccount(name string) error {
+	name = strings.TrimSpace(name)
+	if !playerName.MatchString(name) {
+		return errors.New("A player name is 1 to 16 letters, numbers or underscores.")
+	}
+	a.accMu.Lock()
+	defer a.accMu.Unlock()
+	root, err := a.accountsJSON()
+	if err != nil {
+		return err
+	}
+	list := root["accounts"].([]any)
+	for _, x := range list {
+		if _, n, _ := accountEntry(x); n != "" && strings.EqualFold(n, name) {
+			return fmt.Errorf("An account named %s is already added.", n)
+		}
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	entry := map[string]any{
+		"type": "Offline",
+		"ygg": map[string]any{
+			"iat":   time.Now().Unix(),
+			"token": "0",
+			"extra": map[string]any{"clientToken": hex.EncodeToString(b[:]), "userName": name},
+		},
+		"profile": map[string]any{
+			"id":    offlineUUID(name),
+			"name":  name,
+			"skin":  map[string]any{"id": "", "url": "", "variant": ""},
+			"capes": []any{},
+		},
+	}
+	if len(list) == 0 {
+		entry["active"] = true
+	}
+	root["accounts"] = append(list, entry)
+	return writeJSON(filepath.Join(a.root, "accounts.json"), root)
+}
+
+// removeOfflineAccount matches the exact name, because "Steve" and "steve" are different offline players.
+func (a *App) removeOfflineAccount(name string) error {
+	a.accMu.Lock()
+	defer a.accMu.Unlock()
+	root, err := a.accountsJSON()
+	if err != nil {
+		return err
+	}
+	list := root["accounts"].([]any)
+	kept := make([]any, 0, len(list))
+	found, wasActive := false, false
+	for _, x := range list {
+		if kind, n, active := accountEntry(x); kind == "Offline" && n == name {
+			found, wasActive = true, wasActive || active
+			continue
+		}
+		kept = append(kept, x)
+	}
+	if !found {
+		return errors.New("That offline account was not found.")
+	}
+	if wasActive {
+		activateOne(kept)
+	}
+	root["accounts"] = kept
+	return writeJSON(filepath.Join(a.root, "accounts.json"), root)
+}
+
+// activateOne makes a remaining account the default, a Microsoft one if there is any.
+func activateOne(list []any) {
+	for _, want := range []string{"MSA", "Offline"} {
+		for _, x := range list {
+			if kind, _, _ := accountEntry(x); kind == want {
+				x.(map[string]any)["active"] = true
+				return
+			}
+		}
+	}
+}
+
+// putFirst moves an account ahead of others with the same name. Prism is told only a name and takes the first match.
+func (a *App) putFirst(p account) error {
+	a.accMu.Lock()
+	defer a.accMu.Unlock()
+	root, err := a.accountsJSON()
+	if err != nil {
+		return err
+	}
+	list := root["accounts"].([]any)
+	first := -1
+	for i, x := range list {
+		kind, n, _ := accountEntry(x)
+		if n != p.name {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		if (kind == "Offline") != p.offline {
+			continue
+		}
+		if i == first {
+			return nil
+		}
+		list = slices.Delete(list, i, i+1)
+		root["accounts"] = slices.Insert(list, first, x)
+		return writeJSON(filepath.Join(a.root, "accounts.json"), root)
+	}
+	return nil
 }
 
 // clearLeftover ends an engine that runs unseen with no game, such as one left from a sign-in during which the
@@ -64,31 +237,43 @@ func (a *App) clearLeftover() {
 
 var playerName = regexp.MustCompile(`^\w{1,16}$`)
 
-func (a *App) accountNames() []string {
-	out := []string{}
+// shownAccount is an account as the page gets it. The kind goes along because two accounts can share a name.
+type shownAccount struct {
+	Name    string `json:"name"`
+	Offline bool   `json:"offline"`
+}
+
+func (a *App) shownAccounts() []shownAccount {
+	out := []shownAccount{}
 	for _, x := range a.accountList() {
 		if x.name != "" {
-			out = append(out, x.name)
+			out = append(out, shownAccount{x.name, x.offline})
 		}
 	}
 	return out
 }
 
 // player is who the game starts as: the one picked here, else Prism's own choice.
-func (a *App) player() string {
+func (a *App) player() account {
 	l := a.accountList()
-	if p := a.st.Settings.Account; p != "" && slices.ContainsFunc(l, func(x account) bool { return x.name == p }) {
-		return p
+	if p := a.st.Settings.Account; p != "" {
+		i := slices.IndexFunc(l, func(x account) bool { return x.name == p && x.offline == a.st.Settings.AccountOffline })
+		if i < 0 {
+			i = slices.IndexFunc(l, func(x account) bool { return x.name == p })
+		}
+		if i >= 0 {
+			return l[i]
+		}
 	}
 	for _, x := range l {
 		if x.active && x.name != "" {
-			return x.name
+			return x
 		}
 	}
 	if len(l) == 1 {
-		return l[0].name
+		return l[0]
 	}
-	return ""
+	return account{}
 }
 
 var errPrismOpen = errors.New(eng.name + " is still open. Close it and try again.")
@@ -162,7 +347,7 @@ func (a *App) accounts(ctx context.Context, t *Task) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": ok, "name": a.player()}, nil
+		return map[string]any{"ok": ok, "name": a.player().name}, nil
 	}
 	cmd := exec.Command(a.engineExe(), "-d", a.root)
 	cmd.Dir = filepath.Join(a.root, "engine")

@@ -60,7 +60,7 @@ function dialog(title, body, buttons) {
       h('div.head', h('h2', title)),
       h('div.scroll.stack', body),
       h('div.foot', buttons.map(([label, v, kind]) => h('button.btn' + (kind ? '.' + kind : ''), { onclick: () => done(v) }, label))));
-    d.onclose = () => res(val);
+    d.onclose = () => { if (!d.open) res(val); }; // open here means the event is from the dialog this one replaced
     if (d.open) d.close();
     d.showModal();
     (d.querySelector('.foot .main') || d.querySelector('.foot button')).focus();
@@ -96,7 +96,7 @@ async function finished(t) {
   await refresh();
   if (t.kind === 'install') {
     await dialog('NTNH ' + r.report.version + ' is ready', [
-      h('p', 'Press Play. The first time, a small window asks you to sign in with the Microsoft account that owns Minecraft. It closes by itself, and then the game downloads and starts.'),
+      h('p', 'Press Play. The first time, a small window asks you to sign in with the Microsoft account that owns Minecraft. It closes by itself, and then the game downloads and starts. To play offline instead, click Sign in under the menu and add an offline account first.'),
       h('p', 'The game takes a few minutes to load. That is normal for this pack.'), setupBody(r.setup)], [['Got it', 1, 'main']]);
   } else if (t.kind === 'update' || t.kind === 'repair') {
     api('boot').then(b => { order = b.backgrounds.sort(() => Math.random() - .5); }).catch(() => {}); // a new pack brings new pictures
@@ -130,10 +130,37 @@ async function refresh() {
   draw();
 }
 const accounts = tryit(async () => {
-  const l = S.accounts || [];
-  if (!l.length) return api('accounts', {});
-  const v = await dialog('Accounts', [h('p', l.length > 1 ? 'Pick who plays.' : 'You play as ' + l[0] + '.'), l.length > 1 ? h('div.pick', l.map(n => h('button', { 'aria-pressed': String(n === S.player), onclick: async () => { await setOpt('account', n); S = await api('state'); frame(); accounts(); } }, n))) : null,
-    h('p.dim', 'To add or remove an account, the launcher opens ' + S.engineName + ', which looks after them. Click the account name in its top right corner, and close it when you are done.')], [['Add or remove', 1], ['Done', 0, 'main']]);
+  const l = S.accounts || [], off = l.filter(x => x.offline);
+  const input = h('input', { id: 'offname', type: 'text', maxlength: '16', placeholder: 'Player name', 'aria-label': 'Offline account name', autocomplete: 'off', spellcheck: 'false' });
+  const change = f => tryit(async (...a) => { // one change at a time
+    const bs = [...$('#dlg').querySelectorAll('button')];
+    bs.forEach(b => { b.disabled = true; });
+    try { await f(...a); } finally { bs.forEach(b => { b.disabled = false; }); }
+  });
+  const pick = x => api('settings', { account: x.name, accountOffline: x.offline });
+  const choose = change(async x => { await pick(x); S = await api('state'); frame(); draw(); accounts(); });
+  const add = change(async () => {
+    const name = input.value.trim();
+    if (!name) return toast('Type a player name first.', true);
+    const r = await api('account/add', { name });
+    await pick({ name: r.name, offline: true });
+    S = await api('state'); frame(); draw();
+    toast('Added offline account ' + r.name + '.');
+    accounts();
+  });
+  const remove = change(async n => {
+    await api('account/remove', { name: n });
+    S = await api('state'); frame(); draw();
+    toast('Removed offline account ' + n + '.');
+    accounts();
+  });
+  const v = await dialog('Accounts', [
+    l.length === 0 ? h('p', 'Sign in with a Microsoft account that owns Minecraft, or add an offline account to play without one.') : h('p', l.length > 1 ? 'Pick who plays.' : 'You play as ' + l[0].name + '.'),
+    l.length ? h('div.pick', l.map(x => h('button', { 'aria-pressed': String(x.name === S.player && x.offline === S.playerOffline), onclick: () => choose(x) }, x.name + (x.offline ? ' (offline)' : '')))) : null,
+    h('form.tools', { onsubmit: e => { e.preventDefault(); add(); } }, input, h('button.btn', { type: 'submit' }, 'Add offline')),
+    off.length ? h('div', h('h3', 'Offline accounts'), off.map(({ name: n }) => h('div.row', h('div', h('div.name', n), h('div.sub', 'No Microsoft sign-in')), h('div.act', h('button.link', { onclick: () => remove(n) }, 'Remove'))))) : null,
+    h('p.dim', 'Microsoft accounts are looked after by ' + S.engineName + '. Click the account name in its top right corner, and close it when you are done.')],
+    [[l.length ? 'Microsoft accounts' : 'Sign in with Microsoft', 1, l.length ? null : 'main'], ['Done', 0, l.length ? 'main' : null]]);
   if (v) await api('accounts', {});
 });
 let seenCrash = 0;
@@ -152,11 +179,11 @@ async function crashed(c) {
 async function poll() {
   try {
     const n = await api('state');
-    const before = JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.undo, S.last, busy()]);
+    const before = JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.playerOffline, S.undo, S.last, busy()]);
     S = n;
     const t = S.task;
     if (t && t.finished && t.id > seenTask) { seenTask = t.id; frame(); finished(t); }
-    else if (before !== JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.undo, S.last, busy()])) {
+    else if (before !== JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.playerOffline, S.undo, S.last, busy()])) {
       frame();
       if (wasPlaying && !S.playing && page === 'home') refresh(); else if (page === 'home' || page === 'update') draw(); else if (page === 'config') refresh();
     }
@@ -209,7 +236,7 @@ function frame() {
     S.testing ? b('branches', 'Testing settings', true) : null,
     h('button.wide', { id: 'quit', onclick: quit }, quitAsk ? 'Confirm?' : 'Quit')].filter(Boolean));
   $('#who').replaceChildren(
-    h('span', S.player ? [h('b', S.player), h('span.dim', S.testing ? S.version ? ' on test version ' + S.version : ' in testing mode' : ' on NTNH ' + S.version)] : [h('b', 'Not signed in'), h('span.dim', ' (asked on first Play)')]),
+    h('span', S.player ? [h('b', S.player + (S.playerOffline ? ' (offline)' : '')), h('span.dim', S.testing ? S.version ? ' on test version ' + S.version : ' in testing mode' : ' on NTNH ' + S.version)] : [h('b', 'Not signed in'), h('span.dim', ' (asked on first Play)')]),
     h('button.link', { disabled: busy(), onclick: accounts }, S.player ? 'Accounts' : 'Sign in'));
 }
 let quitAsk = 0;
@@ -305,8 +332,7 @@ pages.setup = () => {
       inst.setup ? h('div', h('h3', 'Setup from ' + (inst.setup.name || 'a friend')), partsList(inst.setup, inst), h('button.link', { onclick: () => { inst.setup = null; draw(); } }, 'Install without it'))
         : h('div', h('h3', 'Got a setup file?'), h('p.dim', 'From a friend. It copies the mods and settings. You can also do this later.'), h('div.tools', { style: 'margin-top:8px' }, openers(s => { inst.setup = s; inst.parts = null; draw(); }))),
       h('label.opt', h('span', h('b', 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
-      h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d, onclick: tryit(async () => { await api('install', { drive: inst.drive, setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); }) }, S.root ? 'Continue' : 'Install'),
-        h('p.dim', 'You need a Microsoft account that owns Minecraft: Java Edition.'))));
+      h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d, onclick: tryit(async () => { await api('install', { drive: inst.drive, setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); }) }, S.root ? 'Continue' : 'Install'))));
 };
 
 // ---- worlds and servers ----

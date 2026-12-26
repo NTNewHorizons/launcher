@@ -355,8 +355,12 @@ func (a *App) play(ctx context.Context, t *Task, j *Joined) (any, error) {
 	logged, before := a.logEnd(), time.Now()
 	args := []string{"-d", a.root, "-l", a.instance()}
 	p := a.player()
-	if a.st.Settings.Account != "" && p == a.st.Settings.Account {
-		args = append(args, "-a", p)
+	// Not -o for an offline account: it stops Prism from downloading the game files.
+	if p.name != "" && (p.offline || p.name == a.st.Settings.Account) {
+		if err := a.putFirst(p); err != nil {
+			return nil, err
+		}
+		args = append(args, "-a", p.name)
 	}
 	cmd := exec.Command(a.engineExe(), args...)
 	cmd.Dir = filepath.Join(a.root, "engine")
