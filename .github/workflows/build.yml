@@ -41,22 +41,22 @@ jobs:
       - name: Package
         run: |
           zip NTNH-Launcher-Windows.zip "NTNH Launcher.exe" "Read me.txt"
-          tar czf NTNH-Launcher-Linux.tar.gz ntnh-launcher
-          sha256sum NTNH-Launcher-Windows.zip "NTNH Launcher.exe" NTNH-Launcher-Linux.tar.gz ntnh-launcher
+          tar czf NTNH_Launcher-Linux.tar.gz ntnh-launcher
+          sha256sum NTNH-Launcher-Windows.zip "NTNH Launcher.exe" NTNH_Launcher-Linux.tar.gz ntnh-launcher
       - uses: actions/upload-artifact@v7
         with:
           path: NTNH Launcher.exe
           archive: false # otherwise GitHub puts it in a zip of its own
       - uses: actions/upload-artifact@v7
         with:
-          path: NTNH-Launcher-Linux.tar.gz
+          path: NTNH_Launcher-Linux.tar.gz
           archive: false
       - name: Add to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" NTNH-Launcher-Windows.zip NTNH-Launcher-Linux.tar.gz --clobber
+        run: gh release upload "$TAG" NTNH-Launcher-Windows.zip NTNH_Launcher-Linux.tar.gz --clobber
 
   mac:
     runs-on: macos-latest
@@ -76,14 +76,16 @@ jobs:
       - name: Build
         run: |
           sh build-mac.sh
-          shasum -a 256 NTNH-Launcher-Mac.zip
+          # GitHub lists downloads by name, and "_" sorts after "-", so Windows stays on top.
+          mv NTNH-Launcher-Mac.zip NTNH_Launcher-Mac.zip
+          shasum -a 256 NTNH_Launcher-Mac.zip
       - uses: actions/upload-artifact@v7
         with:
-          path: NTNH-Launcher-Mac.zip
+          path: NTNH_Launcher-Mac.zip
           archive: false
       - name: Add to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" NTNH-Launcher-Mac.zip --clobber
+        run: gh release upload "$TAG" NTNH_Launcher-Mac.zip --clobber
