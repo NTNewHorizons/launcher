@@ -28,6 +28,9 @@ var quickJoinBytes []byte
 // engineURL is set where the engine is not the one in prism.go: on Linux.
 var engineURL func(version string) string
 
+// engineMissing is what to say where no engine is chosen yet: on the Mac.
+var engineMissing string
+
 func (a *App) engineExe() string { return filepath.Join(a.root, "engine", eng.exe) }
 
 func engineFrom(b engineBuild) string {
@@ -51,6 +54,9 @@ func (a *App) engineVersion() string {
 
 // ensureEngine gets the engine when the one in the install is not the version this launcher wants.
 func (a *App) ensureEngine(ctx context.Context, t *Task) error {
+	if engineMissing != "" {
+		return errors.New(engineMissing)
+	}
 	have := a.engineVersion()
 	if have == eng.builds[0].version {
 		return nil

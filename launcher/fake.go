@@ -1,4 +1,4 @@
-//go:build (!windows && !(linux && release)) || faketest
+//go:build (!windows && !(linux && release) && !(darwin && release)) || faketest
 
 package main
 

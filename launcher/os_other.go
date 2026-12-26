@@ -1,4 +1,4 @@
-//go:build !windows && !(linux && release)
+//go:build !windows && !(linux && release) && !(darwin && release)
 
 package main
 

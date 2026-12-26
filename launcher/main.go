@@ -290,7 +290,7 @@ func (a *App) routes(m map[string]apiFunc) {
 		return out, nil
 	}
 	m["boot"] = func(r *http.Request, in func(any) error) (any, error) {
-		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives(), "linux": runtime.GOOS == "linux"}
+		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives(), "linux": runtime.GOOS != "windows", "mac": runtime.GOOS == "darwin"}
 		if pendingFile != "" {
 			if b, err := os.ReadFile(pendingFile); err == nil && len(b) < 256<<20 {
 				if s, err := openSetup(b); err == nil {
@@ -419,6 +419,9 @@ func (a *App) routes(m map[string]apiFunc) {
 				return nil, err
 			}
 			res := map[string]any{"report": rep}
+			if runtime.GOOS == "darwin" {
+				settleIn(a.root, q.Shortcut) // first, because without an engine the rest is not reached
+			}
 			t.mu.Lock()
 			t.noStop = false
 			t.mu.Unlock()

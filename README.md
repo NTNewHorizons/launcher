@@ -142,3 +142,12 @@ Releases are not signed yet. The plan is to apply to the SignPath Foundation's p
 - It downloads Prism Launcher and Java for Linux (fixed versions with SHA-256 checks, in `os_linux.go`).
 - Modrinth and CurseForge open in the browser. For half an hour after that, a 1.7.10 mod that arrives in the Downloads
   folder is copied into the game.
+
+## Mac
+
+`build-mac.sh` makes `NTNH-Launcher-Mac.zip` on a Mac, for Intel and Apple chips. The code is in `launcher/os_darwin.go`. It works
+like the Linux version. The program that starts the game is not chosen yet, so for now it installs the pack but cannot start it:
+set `eng` and `engineURL` in `init` there, as `os_linux.go` does, and take out the `engineMissing` line.
+
+The app is not signed with a paid Apple account. The first time, macOS refuses to open it; allow it under System Settings,
+Privacy & Security, Open Anyway.
