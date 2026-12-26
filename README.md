@@ -6,6 +6,12 @@
 
 Installs, updates and starts Nuclear Tech: New Horizons on Windows, Linux and Mac. [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher), a fork of Prism Launcher, runs underneath for sign-in and starting the game.
 
+![The main menu](docs/main-menu.webp)
+
+| Updating the pack | Changing a machine's recipe |
+| --- | --- |
+| ![The update page, with what is new](docs/update.webp) | ![The recipe editor](docs/recipes.webp) |
+
 ## Download
 
 Get the file for your system from the [Releases page](https://github.com/NTNewHorizons/launcher/releases):
