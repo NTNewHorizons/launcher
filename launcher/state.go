@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.9.2"
+const launcherVersion = "1.9.4"
 
 type Settings struct {
 	RAM             int    `json:"ram"` // MB
@@ -126,6 +126,7 @@ type App struct {
 	ping  pingCache
 	win   window
 	site  site
+	told  atomic.Pointer[facts]
 	ended atomic.Bool    // the launcher ended the game itself
 	crash map[string]any // the last game that ended without closing normally
 }
@@ -168,7 +169,26 @@ func (a *App) ownOf(test bool, p ...string) string {
 	return filepath.Join(append(base, p...)...)
 }
 func (a *App) own(p ...string) string { return a.ownOf(a.test, p...) }
-func (a *App) installed() bool        { return a.root != "" && a.st.PackVersion != "" }
+func (a *App) installed() bool        { n := a.now(); return n.root != "" && n.version != "" }
+
+// facts is what the window asks about while a task may be changing it.
+type facts struct {
+	root, version, commit, ref string
+	test                       bool
+}
+
+// now gives the facts as they were last written down.
+func (a *App) now() facts {
+	if p := a.told.Load(); p != nil {
+		return *p
+	}
+	return facts{}
+}
+
+// tell renews the facts; the caller holds mu.
+func (a *App) tell() {
+	a.told.Store(&facts{a.root, a.st.PackVersion, a.st.Commit, a.st.TestRef, a.test})
+}
 
 func readJSON(path string, v any) error {
 	b, err := os.ReadFile(path)
@@ -283,12 +303,14 @@ func (a *App) loadCopy() error {
 		a.st.Added = map[string]*Source{}
 	}
 	err = a.recover()
+	a.tell()
 	a.keepChoice()
 	return err
 }
 
 // save writes the state; the caller holds mu.
 func (a *App) save() error {
+	a.tell()
 	if a.root == "" {
 		return nil
 	}

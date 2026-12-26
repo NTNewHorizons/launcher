@@ -19,7 +19,19 @@ const userAgent = "NTNH-Launcher/" + launcherVersion + " (Nuclear Tech: New Hori
 // rewriteURL is only replaced by test builds, to point every request at a local server.
 var rewriteURL = func(u string) string { return u }
 
+// Only test builds fill these in.
+var testPort, testToken, testUI string
+
 var client = &http.Client{
+	CheckRedirect: func(rq *http.Request, via []*http.Request) error {
+		if rq.URL.Scheme != "https" && via[0].URL.Scheme == "https" {
+			return errors.New("it was sent on to an address that is not secure")
+		}
+		if len(via) >= 10 {
+			return errors.New("it was sent on too many times")
+		}
+		return nil
+	},
 	Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		MaxIdleConnsPerHost:   12,

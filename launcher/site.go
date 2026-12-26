@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,6 +58,12 @@ func siteAddr(u, path string) (string, string, error) {
 func (a *App) siteGet(u, path string, say func(string)) {
 	a.site.get.Lock()
 	defer a.site.get.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			logf("panic in a site download: %v\n%s", r, debug.Stack())
+			say("That did not work.")
+		}
+	}()
 	addr, name, err := siteAddr(u, path)
 	if err != nil {
 		say(err.Error())

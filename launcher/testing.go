@@ -47,14 +47,15 @@ type testCache struct {
 }
 
 func (a *App) packRef() string {
-	if a.st.Commit != "" {
-		return a.st.Commit
+	n := a.now()
+	if n.commit != "" {
+		return n.commit
 	}
-	return a.st.PackVersion
+	return n.version
 }
 
 // onBeta tells whether the regular copy holds the next release instead of a finished one.
-func (a *App) onBeta() bool { return !a.test && a.st.TestRef == nextRef }
+func (a *App) onBeta() bool { n := a.now(); return !n.test && n.ref == nextRef }
 
 func shortRef(ref string) string {
 	_, n, _ := strings.Cut(ref, "/")
@@ -228,11 +229,12 @@ func (a *App) branches(ctx context.Context, force bool) ([]Branch, error) {
 
 // testRef is the branch in the testing copy. The first launchers with a testing mode did not write it down.
 func (a *App) testRef() string {
-	if a.st.TestRef == "" && a.st.PackVersion != "" {
-		n, _, _ := strings.Cut(a.st.PackVersion, " ")
-		return "updates/" + n
+	n := a.now()
+	if n.ref == "" && n.version != "" {
+		v, _, _ := strings.Cut(n.version, " ")
+		return "updates/" + v
 	}
-	return a.st.TestRef
+	return n.ref
 }
 
 func (a *App) branch(ctx context.Context, ref string, force bool) (*Release, error) {
@@ -324,7 +326,9 @@ func (a *App) openTest(ctx context.Context, t *Task, rel *Release) (*pack, error
 	}
 	pk := &pack{files: map[string]packFile{}, sources: map[string]*Source{}}
 	for _, s := range l {
-		pk.sources[s.Path] = s
+		if s != nil {
+			pk.sources[s.Path] = s
+		}
 	}
 	old := map[string]gitFile{}
 	readJSON(a.own("git.json"), &old)

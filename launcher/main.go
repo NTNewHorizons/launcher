@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-//go:embed ui assets/art assets/bg
+//go:embed ui assets/art assets/bg assets/licenses.txt
 var embedded embed.FS
 
 var (
@@ -71,7 +71,7 @@ func main() {
 	if p.Root == "" {
 		a.st.Settings = defaultSettings()
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("NTNH_PORT"))
+	l, err := net.Listen("tcp", "127.0.0.1:"+testPort)
 	if err != nil {
 		fatal(err.Error())
 		return
@@ -79,8 +79,8 @@ func main() {
 	b := make([]byte, 24)
 	rand.Read(b)
 	token := hex.EncodeToString(b)
-	if t := os.Getenv("NTNH_TOKEN"); t != "" {
-		token = t
+	if testToken != "" {
+		token = testToken
 	}
 	base := fmt.Sprintf("http://%s/%s/", l.Addr(), token)
 	go http.Serve(l, a.handler(l.Addr().String(), token))
@@ -183,8 +183,8 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, p string) {
 		name = "assets/art/" + n
 	}
 	b, err := embedded.ReadFile(path.Clean(name))
-	if d := os.Getenv("NTNH_UI"); d != "" {
-		if x, e := os.ReadFile(filepath.Join(d, path.Clean(name))); e == nil {
+	if testUI != "" {
+		if x, e := os.ReadFile(filepath.Join(testUI, path.Clean(name))); e == nil {
 			b, err = x, nil
 		}
 	}
@@ -262,21 +262,24 @@ func (a *App) routes(m map[string]apiFunc) {
 		t := a.task
 		a.tmu.Unlock()
 		out := map[string]any{"launcher": launcherVersion, "engineName": eng.name, "totalRam": totalRAM()}
+		if t != nil {
+			out["task"] = t.view()
+		}
+		a.mu.Lock()
+		root := a.root
+		a.mu.Unlock()
+		engine, game := false, false
+		if root != "" {
+			engine, game = running(root)
+		}
+		out["engine"], out["playing"] = engine, game
+		a.mu.Lock()
+		defer a.mu.Unlock()
 		out["testing"], out["testAt"] = a.test, a.st.TestAt
 		if a.test {
 			out["testRef"], out["testName"] = a.testRef(), a.st.TestName
 		}
 		out["beta"] = a.onBeta()
-		if t != nil {
-			out["task"] = t.view()
-		}
-		engine, game := false, false
-		if a.root != "" {
-			engine, game = running(a.root)
-		}
-		out["engine"], out["playing"] = engine, game
-		a.mu.Lock()
-		defer a.mu.Unlock()
 		out["installed"], out["root"], out["version"] = a.installed() || a.test, a.root, a.st.PackVersion
 		out["settings"], out["last"], out["undo"] = a.st.Settings, a.st.Last, a.st.Undo
 		p := a.player()
@@ -296,16 +299,17 @@ func (a *App) routes(m map[string]apiFunc) {
 		return out, nil
 	}
 	m["releases"] = func(r *http.Request, in func(any) error) (any, error) {
-		if a.test && a.st.PackVersion == "" { // nothing picked yet
+		cur := a.now()
+		if cur.test && cur.version == "" { // nothing picked yet
 			return map[string]any{"list": []any{}, "update": ""}, nil
 		}
-		if a.test {
+		if cur.test {
 			n, err := a.latestTest(r.Context(), r.URL.Query().Get("force") != "")
 			if err != nil {
 				return nil, err
 			}
 			up := ""
-			if n.Commit != a.st.Commit {
+			if n.Commit != cur.commit {
 				up = n.Version
 			}
 			return map[string]any{"list": []any{}, "update": up}, nil
@@ -315,9 +319,9 @@ func (a *App) routes(m map[string]apiFunc) {
 			return nil, err
 		}
 		up := ""
-		if n, e := a.latest(r.Context(), false); e == nil && a.installed() && n.Tag != a.st.PackVersion {
+		if n, e := a.latest(r.Context(), false); e == nil && a.installed() && n.Tag != cur.version {
 			for _, x := range l { // newest first: anything above the installed one is newer
-				if x.Tag == a.st.PackVersion {
+				if x.Tag == cur.version {
 					break
 				}
 				if x.Tag == n.Tag {
@@ -331,10 +335,10 @@ func (a *App) routes(m map[string]apiFunc) {
 			b.Beta = true
 			if a.onBeta() {
 				up = ""
-				base, _, _ := strings.Cut(a.st.PackVersion, " ")
+				base, _, _ := strings.Cut(cur.version, " ")
 				if n, e := a.latest(r.Context(), false); e == nil && !newer(base, n.Tag) {
 					up = n.Tag // it was released
-				} else if b.Commit != a.st.Commit {
+				} else if b.Commit != cur.commit {
 					up = b.Tag
 				}
 			}
@@ -342,9 +346,17 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		return map[string]any{"list": l, "update": up}, nil
 	}
+	m["folder"] = func(r *http.Request, in func(any) error) (any, error) {
+		p, err := pickFolder(a, "Where should NTNH go?")
+		if err != nil || p == "" { // closed without picking
+			return map[string]string{"path": ""}, err
+		}
+		return placeFor(p)
+	}
 	m["install"] = func(r *http.Request, in func(any) error) (any, error) {
 		var q struct {
 			Drive    string          `json:"drive"`
+			Folder   string          `json:"folder"` // picked by the player; empty for the usual place on the drive
 			Tag      string          `json:"tag"`
 			Setup    *Setup          `json:"setup"`
 			Parts    map[string]bool `json:"parts"`
@@ -359,6 +371,13 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		if a.root == "" {
 			root := installRoot(q.Drive)
+			if q.Folder != "" {
+				p, err := placeFor(q.Folder)
+				if err != nil {
+					return nil, err
+				}
+				root = p.Path
+			}
 			if root == "" {
 				return nil, errors.New("Pick a drive to install on.")
 			}
@@ -380,6 +399,9 @@ func (a *App) routes(m map[string]apiFunc) {
 			}
 			if err := writeJSON(filepath.Join(homeDir(), "where.json"), pointer{root}); err != nil {
 				return nil, err
+			}
+			if a.installed() { // the picked folder held a finished install: use it, and update only when asked
+				return nil, nil
 			}
 		}
 		setup := recheck(q.Setup)
@@ -477,6 +499,9 @@ func (a *App) routes(m map[string]apiFunc) {
 		return nil, a.start("testgone", "Deleting the testing copy", func(ctx context.Context, t *Task) (any, error) { return nil, a.dropTest(t) })
 	}
 	m["repair"] = func(r *http.Request, in func(any) error) (any, error) {
+		if !a.installed() {
+			return nil, errors.New("NTNH is not installed yet.")
+		}
 		return nil, a.start("repair", "Checking every pack file", func(ctx context.Context, t *Task) (any, error) {
 			t.Stage("Finding the version on GitHub", "", 0)
 			rel, err := a.pickRelease(ctx, a.st.PackVersion, nil)
@@ -489,7 +514,9 @@ func (a *App) routes(m map[string]apiFunc) {
 	}
 	m["undo"] = func(r *http.Request, in func(any) error) (any, error) {
 		return nil, a.start("undo", "Undoing the last change", func(ctx context.Context, t *Task) (any, error) {
+			t.mu.Lock()
 			t.noStop = true
+			t.mu.Unlock()
 			t.Stage("Putting the previous files back", "", 0)
 			return nil, a.undo()
 		})
@@ -788,6 +815,10 @@ func (a *App) routes(m map[string]apiFunc) {
 			return a.bringOver(ctx, t, q.Path, q.Parts)
 		})
 	}
+	m["licenses"] = func(r *http.Request, in func(any) error) (any, error) {
+		b, err := embedded.ReadFile("assets/licenses.txt")
+		return map[string]string{"text": string(b)}, err
+	}
 	m["quit"] = func(r *http.Request, in func(any) error) (any, error) {
 		time.AfterFunc(150*time.Millisecond, a.win.close)
 		return nil, nil
@@ -809,7 +840,7 @@ func (a *App) routes(m map[string]apiFunc) {
 			}
 			reveal(a.disk(q.URL))
 		case "url":
-			for _, h := range []string{"https://github.com/", "https://modrinth.com/", "https://www.curseforge.com/", "https://discord.gg/UsBBgpJsqw", "https://ntnewhorizons.com", "https://prismlauncher.org/", "https://www.minecraft.net/"} {
+			for _, h := range []string{"https://github.com/", "https://modrinth.com/", "https://www.curseforge.com/", "https://discord.gg/wtNVzeE5QB", "https://ntnewhorizons.com/", "https://prismlauncher.org/", "https://www.minecraft.net/"} {
 				if strings.HasPrefix(q.URL, h) {
 					openPath(q.URL)
 					return nil, nil
@@ -843,7 +874,7 @@ func (a *App) pickRelease(ctx context.Context, tag string, s *Setup) (*Release, 
 	if a.test {
 		return a.latestTest(ctx, false)
 	}
-	if tag == nextRef || tag != "" && a.onBeta() && tag == a.st.PackVersion {
+	if tag == nextRef || tag != "" && a.onBeta() && tag == a.now().version {
 		return a.branch(ctx, nextRef, false)
 	}
 	l, err := a.releases(ctx, false)

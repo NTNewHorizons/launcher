@@ -1,9 +1,9 @@
-NTNH LAUNCHER 1.9.2
+NTNH LAUNCHER 1.9.4
 
 1. Take "NTNH Launcher.exe" out of this zip and open it.
 2. Windows may say "Windows protected your PC", because the file is not signed.
    Press More info, then Run anyway.
-3. Pick a drive and press Install.
+3. Pick a drive or a folder and press Install.
 4. Press Play and sign in with the Microsoft account that owns Minecraft: Java Edition.
    To play offline instead, press Sign in under the menu first and add an offline account.
 
