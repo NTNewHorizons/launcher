@@ -11,7 +11,7 @@ Installs, updates and starts Nuclear Tech: New Horizons on Windows, Linux and Ma
 Get the file for your system from the [Releases page](https://github.com/NTNewHorizons/launcher/releases):
 
 - **Windows 10/11**: `NTNH-Launcher-Windows.zip`. Unzip it and open `NTNH Launcher.exe`. If Windows warns that it isn't signed, press More info, then Run anyway.
-- **Linux (64-bit Intel/AMD)**: `NTNH_Launcher-Linux.tar.gz`. Unpack it and run `ntnh-launcher`. It opens in your browser.
+- **Linux (64-bit Intel/AMD)**: `NTNH_Launcher-Linux.tar.gz`. Unpack it and run `./ntnh-launcher`. It opens in your browser.
 - **Mac (Intel and Apple chips)**: `NTNH_Launcher-Mac.zip`. macOS blocks it the first time, so allow it in System Settings > Privacy & Security > Open Anyway.
 
 Sign in with a Microsoft account that owns Minecraft: Java Edition, or add an offline account. Servers in online mode only let Microsoft accounts in.
@@ -32,7 +32,7 @@ The code is in `launcher`, its page is in `launcher/ui`, and the small helper mo
 
 ## Test branches
 
-Testing mode in Settings makes a second copy of the game from a `test/<name>` or `updates/<name>` branch of the modpack. The branch needs an up-to-date `packwiz-sources.json` and a `META.md` in its top folder:
+Testing mode in Settings makes a second copy of the game from a `test/<name>` or `updates/<name>` branch of the modpack. The branch needs an up-to-date `packwiz-sources.json`. To give it a name and description, add a `META.md` in its top folder:
 
     name: Primordium
     desc: What this branch adds. To test:
