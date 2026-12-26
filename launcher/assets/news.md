@@ -1,3 +1,8 @@
+## 2.0
+- **World backups.** Back up a world with one button in Worlds and servers, and put it back or add it as a copy. Before NTNH updates, your worlds are backed up by themselves.
+- **Low-end PC mode** in Settings turns down what slows older computers the most. Turn it off and your own settings come back.
+- **Crash helper.** After a crash it says in plain words what the report points at, with a button to copy it. You can also open it in Settings, under Help.
+- **Screenshots** in Share. They show up while you play, and a right-click copies one.
 ## 1.9.6
 - The launcher now tells you when a new version is out, and can put it in place by itself. You can always keep playing on the one you have.
 - What's new shows once after a launcher update. You can find it again in Settings, above Help.

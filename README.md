@@ -48,6 +48,11 @@ is published.
 | `launcher/config.go` | keeping the player's config changes through a pack update |
 | `launcher/share.go` | setup codes, setup files, bringing over an old install |
 | `launcher/worlds.go` | worlds, servers, player counts |
+| `launcher/backup.go` | world backups: making them, putting them back, and the automatic ones before the pack changes |
+| `launcher/shots.go` | the screenshots in Share |
+| `launcher/lowend.go` | Low-end PC mode |
+| `launcher/crash.go` | the crash helper: what a crash report points at, in plain words |
+| `launcher/self.go`, `assets/news.md` | the launcher updating itself, and the text of What's new |
 | `launcher/engine.go`, `prism.go`, `account.go`, `modern.go` | Freesm Launcher, Java, sign-in, LWJGL3ify, starting the game |
 | `launcher/assets` | artwork, backgrounds, the helper mod |
 | `quickjoin` | source of the helper mod (`ntnh-quickjoin.jar`) |

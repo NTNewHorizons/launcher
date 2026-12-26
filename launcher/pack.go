@@ -866,7 +866,7 @@ func (a *App) undo() error {
 	}
 	a.st = j.State
 	a.st.Settings, a.st.Servers, a.st.Last, a.st.Undo = keep.Settings, keep.Servers, keep.Last, nil
-	a.st.WorldsOf, a.st.WorldsSeen = keep.WorldsOf, keep.WorldsSeen
+	a.st.WorldsOf, a.st.WorldsSeen, a.st.Low = keep.WorldsOf, keep.WorldsSeen, keep.Low
 	if j.HasFiles && j.Files != nil {
 		a.files = j.Files
 	}

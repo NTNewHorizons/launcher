@@ -148,6 +148,8 @@ async function finished(t) {
   else if (t.kind === 'play') { if (r.note) toast(r.note, true); else if (r.report) toast('Now on test version ' + r.report.version + '.'); }
   else if (t.kind === 'testuse') { page = 'home'; await switched(); toast('You are now testing ' + r.name + '.'); }
   else if (t.kind === 'worldcopy') toast('Copied.');
+  else if (t.kind === 'backup') toast(r.name + ' is backed up.');
+  else if (t.kind === 'restore') toast(r.name + ' is back.');
   else if (t.kind === 'testgone') toast('The testing copy is deleted.');
   else if (t.kind === 'setup') await dialog('Setup in place', setupBody(r), [['Done', 1, 'main']]);
   else if (t.kind === 'bring') await dialog('Brought over', [r.worlds ? h('p', plural(r.worlds, 'world') + ' copied. The originals are untouched.') : null, setupBody(r.report)], [['Done', 1, 'main']]);
@@ -166,6 +168,8 @@ async function refresh() {
   if (page === 'mods') await loadMods();
   if (page === 'config') await configRefresh();
   if (page === 'places' || page === 'home') await loadPlaces();
+  if (page === 'places') await loadBacks();
+  if (page === 'share' || page === 'shots') await loadShots();
   if (page === 'update') { await loadMods(); await loadReleases(); if (S.testing && !S.version) loadBranches().then(() => { if (page === 'update') draw(); }); }
   if (page === 'branches') await loadBranches();
   if (page === 'settings' || page === 'places') testing = S.installed ? await api('testing/info') : null;
@@ -213,11 +217,23 @@ const setModern = tryit(async on => {
   if (m && !S.testing) await setMod(m, on); else await setOpt('modern', on);
   S = await api('state'); draw();
 });
-async function crashed(c) {
-  const v = await dialog('Minecraft closed by itself', [h('p', 'It did not shut down the normal way.'), c.modern ? h('p', 'If it closed while it was still loading, turning off Modern Java can help. You can turn it back on in Settings.') : null,
-    h('p.dim', 'If it keeps happening, send the newest file in the crash reports folder to someone who can help.')], [['Crash reports', 'log'], ...(c.modern ? [['Turn off Modern Java', 'off']] : []), ['Close', 0, 'main']]);
-  if (v === 'log') open('crash-reports'); if (v === 'off') setModern(false);
-}
+// Says what the newest crash report points at. c is there when the game closed just now.
+const crashHelp = tryit(async c => {
+  const x = await api('crash/help'), one = x.mods.length === 1 && x.mods[0].kind !== 'pack' ? x.mods[0] : null;
+  const late = c && c.modern && !x.found;
+  const v = await dialog(c ? 'Minecraft closed by itself' : 'Crash helper', [
+    h('h3', x.title), x.text.map(t => h('p', t)),
+    x.mods.length ? h('div', x.mods.map(m => h('div.row', h('div', h('div.name', m.name), h('div.sub', m.kind === 'pack' ? 'Part of NTNH' : m.kind === 'changed' ? 'Part of NTNH, but you use another version' : 'You added this'))))) : null,
+    late ? h('p', 'If it closed while it was still loading, turning off Modern Java can help. You can turn it back on in Settings.') : null,
+    x.file ? h('p.dim', (x.found ? 'From the crash report of ' : 'From the log of ') + day2(x.at) + '. A report shows where the game broke, which is not always the mod that caused it.') : null],
+    [x.file ? ['Open file', 'file', 'left'] : null, one ? ['Turn off ' + one.name, 'mod'] : late ? ['Turn off Modern Java', 'java'] : null, x.copy ? ['Copy', 'copy', 'main'] : null, ['Close', 0, x.copy ? null : 'main']].filter(Boolean));
+  if (v === 'file') await api('crash/open', {});
+  if (v === 'java') setModern(false);
+  if (v === 'mod') { await loadMods(); const m = mods.mods.find(m => m.path === one.path); if (m) { await setMod(m, false); toast(m.name + ' is off. You can turn it on again in Mods.'); } }
+  if (v === 'copy') { await copyText(x.copy); toast('Copied.'); }
+});
+const crashed = c => crashHelp(c);
+async function copyText(s) { try { await navigator.clipboard.writeText(s); } catch { const t = h('textarea', { value: s }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); } }
 async function poll() {
   try {
     const n = await api('state');
@@ -230,6 +246,7 @@ async function poll() {
       if (wasPlaying && !S.playing && page === 'home') refresh(); else if (page === 'home' || page === 'update') draw(); else if (page === 'config') refresh();
     }
     wasPlaying = S.playing;
+    await watchShots();
     if (S.note && S.note.id > seenNote) { seenNote = S.note.id; toast(S.note.text); if (page === 'mods') { await loadMods(); draw(); } }
     if (S.crash && S.crash.at !== seenCrash && !$('dialog[open]')) { seenCrash = S.crash.at; crashed(S.crash); }
     job();
@@ -271,7 +288,7 @@ function frame() {
   m.hidden = !S.installed;
   if (!S.installed) return;
   const label = S.playing ? 'Playing' : busy() && S.task.kind === 'play' || S.engine ? 'Starting' : 'Play';
-  const b = (id, text, wide) => h('button' + (wide ? '.wide' : '') + (id === 'update' && rel && rel.update ? '.mark' : ''), { onclick: () => go(id), 'aria-current': page === id || id === 'settings' && page === 'config' ? 'page' : null }, text);
+  const b = (id, text, wide) => h('button' + (wide ? '.wide' : '') + (id === 'update' && rel && rel.update ? '.mark' : ''), { onclick: () => go(id), 'aria-current': page === id || id === 'settings' && page === 'config' || id === 'share' && page === 'shots' ? 'page' : null }, text);
   m.replaceChildren(...[
     h('button.wide.play', { disabled: label !== 'Play' || busy(), onclick: () => play(null) }, label),
     S.testing && S.version ? h('button.wide.on', { onclick: () => go('branches'), title: S.testRef }, 'Testing ' + testName()) : null,
@@ -386,11 +403,37 @@ pages.setup = () => {
 // ---- worlds and servers ----
 async function loadPlaces() { if (S.installed) places = await api('places'); }
 let addSrv = false;
+let backs = null, backOpen = '';
+async function loadBacks() { if (S.installed) backs = await api('backups'); }
+const day2 = d => new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+// The backups of one world, with what can be done with each.
+function backList(id, name, l) {
+  const no = busy() || S.playing || S.engine;
+  const restore = tryit(async (b, copy) => {
+    if (!copy && !await dialog('Put this backup back?', [h('p', name + ' goes back to how it was on ' + day2(b.at) + '.'), h('p.dim', 'If you played since your last backup, the launcher first saves how the world is now, so you can change your mind.')], [['Cancel', false], ['Put it back', true, 'main']])) return;
+    await api('backup/restore', { World: id, File: b.file, Copy: !!copy });
+  });
+  const del = tryit(async b => {
+    if (!await dialog('Delete this backup?', h('p', 'The backup of ' + name + ' from ' + day2(b.at) + ' is gone for good. The world itself is not touched.'), [['Keep it', false, 'main'], ['Delete', true]])) return;
+    await api('backup/delete', { World: id, File: b.file }); await loadBacks(); draw();
+  });
+  return h('div.folded', l.map(b => h('div.row', h('div', h('div.name', day2(b.at), b.auto ? h('span.tag', 'automatic') : null), h('div.sub', bytes(b.size))),
+    h('div.act', h('button.link', { disabled: busy(), onclick: () => del(b) }, 'Delete'), h('button.link', { disabled: no, onclick: () => restore(b, true) }, 'Add as a copy'), h('button.btn.small', { disabled: no, onclick: () => restore(b) }, 'Put back')))));
+}
+// Before the pack changes: worlds are backed up, unless the player said no or there is no room.
+async function backupFirst(undo) {
+  if (S.testing || S.settings.noBackup) return {};
+  await loadBacks();
+  if (!backs.due || undo && !backs.undo || backs.size + 3e8 < backs.free || !backs.free) return {};
+  const go = await dialog('Not enough space to back up', [h('p', 'Backing up your worlds first needs ' + bytes(backs.size) + ', and this drive has ' + bytes(backs.free) + ' left.'), h('p', 'You can go on without a backup, or free up some space first.')], [['Cancel', false, 'main'], ['Go on without', true]]);
+  return go ? { NoBackup: true } : null;
+}
 pages.places = () => {
   const no = busy() || S.playing || S.engine;
   const ws = places ? places.worlds : [], ss = places ? places.servers : [];
   const mode = { mine: '', game: '', official: 'Listed by NTNH' };
   const spare = S.testing && testing ? testing.worlds : [];
+  const all = backs ? backs.list : [], saved = id => (all.find(x => x.world === id) || { list: [] }).list, lost = all.filter(x => x.gone);
   return plate('Worlds and servers', 'Pick one and the game loads straight into it.', h('button.btn.small', { onclick: () => open('saves') }, 'Worlds folder'),
     h('div', h('div.head', { style: 'padding:0 0 8px' }, h('h2', 'Servers'), h('button.btn.small', { onclick: () => { addSrv = !addSrv; draw(); if (addSrv) $('#sa').focus(); } }, addSrv ? 'Cancel' : 'Add server')),
       addSrv ? h('form.tools', { style: 'margin-bottom:8px', onsubmit: e => { e.preventDefault(); tryit(async () => { await api('server/add', { addr: $('#sa').value, name: $('#sn').value }); addSrv = false; await loadPlaces(); draw(); })(); } },
@@ -403,8 +446,11 @@ pages.places = () => {
       })),
     h('div', h('h2', { style: 'margin-bottom:8px' }, 'Worlds'),
       places && !ws.length ? h('p.dim', 'No worlds yet. Press Play and make one in Singleplayer, or ' + (S.testing ? 'copy one from your regular game below.' : 'bring yours over in Settings.')) : null,
-      ws.map(w => h('div.row', h('div', h('div.name', w.name), h('div.sub', (w.hardcore ? 'Hardcore' : w.mode) + ', day ' + (w.days + 1) + ', ' + w.hours.toFixed(w.hours < 10 ? 1 : 0) + ' hours in, ' + bytes(w.size) + '. Played ' + ago(w.last) + '.')),
-        h('div.act', h('button.btn.main', { disabled: no, onclick: () => play({ kind: 'world', id: w.id, name: w.name }) }, 'Open'))))),
+      ws.map(w => h('div', h('div.row', h('div', h('div.name', w.name), h('div.sub', (w.hardcore ? 'Hardcore' : w.mode) + ', day ' + (w.days + 1) + ', ' + w.hours.toFixed(w.hours < 10 ? 1 : 0) + ' hours in, ' + bytes(w.size) + '. Played ' + ago(w.last) + '.')),
+        h('div.act', saved(w.id).length ? h('button.link', { 'aria-expanded': String(backOpen === w.id), onclick: () => { backOpen = backOpen === w.id ? '' : w.id; draw(); } }, plural(saved(w.id).length, 'backup')) : null,
+          h('button.btn.small', { disabled: no, onclick: tryit(() => api('backup/make', { World: w.id })) }, 'Back up'),
+          h('button.btn.main', { disabled: no, onclick: () => play({ kind: 'world', id: w.id, name: w.name }) }, 'Open'))), backOpen === w.id ? backList(w.id, w.name, saved(w.id)) : null))),
+    lost.length ? h('div', h('h2', 'Backups of worlds you no longer have'), lost.map(x => h('div', h('div.row', { style: 'margin-top:8px' }, h('div.name', x.world)), backList(x.world, x.world, x.list)))) : null,
     spare.length ? h('div', h('h2', 'From your regular game'), h('p.dim', { style: 'margin:4px 0 8px' }, 'Makes a copy to test with.'), spare.map(w => h('div.row', h('div', h('div.name', w.name), h('div.sub', bytes(w.size) + '. Played ' + ago(w.last) + '.')), h('div.act', h('button.btn', { disabled: busy() || S.playing, onclick: tryit(() => api('testing/copy', { id: w.id })) }, 'Copy here'))))) : null);
 };
 
@@ -485,7 +531,7 @@ async function loadReleases(force) {
   frame();
   if (S.testing && S.version && rel && rel.update && !S.playing && !S.engine && !busy() && !relErr) await update('');
 }
-const update = tryit(async tag => { await api('update', { tag }); });
+const update = tryit(async tag => { const q = await backupFirst(); if (q) await api('update', { tag, ...q }); });
 function notes(md) {
   const out = []; let ul = null;
   const line = s => s.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/<[^>]+>/g, '').split(/\*\*([^*]+)\*\*/).map((x, i) => i % 2 ? h('b', x.replace(/`/g, '')) : x.replace(/`/g, ''));
@@ -521,12 +567,13 @@ pages.update = () => {
     up ? h('button.btn.main.big', { disabled: busy() || S.playing, onclick: () => update(up) }, 'Update everything') : null],
     relErr ? h('p.note', relErr) : null,
     h('div',
+      S.testing ? null : toggle('Back up my worlds first', 'The last 3 automatic backups of each world are kept. You find them in Worlds and servers.', !S.settings.noBackup, v => setOpt('noBackup', !v)),
       toggle('Keep my turned-off mods off', 'After an update they stay off, even if the update brings a new version of them.', S.settings.keepDisabled, v => setOpt('keepDisabled', v)),
       toggle('Keep mods I added', !S.settings.dropAdded ? (mine ? 'You have ' + plural(mine, 'mod') + ' of your own. ' : '') + 'Mods that are not part of NTNH are never replaced or removed by an update.' : 'The next update switches them off. They are not deleted, so you can switch them on again in Mods.', !S.settings.dropAdded, async v => { await setOpt('dropAdded', !v); draw(); }),
       toggle('Keep my config changes', 'Settings you changed are put back into the updated config files.', S.settings.keepConfig, v => setOpt('keepConfig', v)),
       toggle('Show test versions', 'Pre-releases can break worlds.', S.settings.prereleases, async v => { await setOpt('prereleases', v); await loadReleases(); draw(); })),
     h('p.dim', 'Updates come from the NTNH GitHub page and only download what changed. Worlds and screenshots are never touched.'),
-    S.undo ? h('div.row', h('div', h('div.name', S.undo.label), h('div.sub', 'Done ' + ago(S.undo.at) + '.')), h('button.btn', { disabled: busy() || S.playing, onclick: tryit(async () => { if (await dialog('Undo "' + S.undo.label + '"?', h('p', 'The pack files go back to how they were before. If you already played a world on the newer version, make a copy of it first: newer blocks can disappear from it.'), [['Cancel', false], ['Undo', true, 'main']])) await api('undo', {}); }) }, 'Undo')) : null,
+    S.undo ? h('div.row', h('div', h('div.name', S.undo.label), h('div.sub', 'Done ' + ago(S.undo.at) + '.')), h('button.btn', { disabled: busy() || S.playing, onclick: tryit(async () => { if (await dialog('Undo "' + S.undo.label + '"?', h('p', 'The pack files go back to how they were before. If you already played a world on the newer version, make a copy of it first: newer blocks can disappear from it.'), [['Cancel', false], ['Undo', true, 'main']])) { const q = await backupFirst(true); if (q) await api('undo', q); } }) }, 'Undo')) : null,
     u && u.notes ? h('div', h('h2', 'What is new'), notes(u.notes)) : null,
     versions('All versions', l.filter(x => !x.beta && (!x.pre || S.settings.prereleases || isMine(x)))),
     versions('Beta versions', l.filter(x => x.beta && (S.settings.prereleases || isMine(x)))));
@@ -595,8 +642,54 @@ pages.share = () => {
       m.home.length ? h('p.note', m.home.join(', ') + (m.home.length === 1 ? ' only works' : ' only work') + ' on your own network. Friends elsewhere need your public address instead.') : null,
       m.left.length ? h('div.note', h('p', 'No download page is known for these, so the setup only names them. Send the files yourself if you are allowed to:'), names(m.left)) : null,
       m.hidden.length ? h('div.note', h('p', 'Left out because they may hold a password or key:'), names(m.hidden)) : null) : null,
+    h('div', h('div.head', { style: 'padding:0 0 8px' }, h('h2', 'Screenshots'), shots && shots.length ? h('button.btn.small', { onclick: () => go('shots') }, 'See all ' + shots.length) : null),
+      shots && shots.length ? h('div.shots', shots.slice(0, 3).map(shotCard)) : h('p.dim', 'None yet. Press F2 in the game to take one.')),
     h('div', h('h2', 'Use a setup from a friend'), h('div.tools', { style: 'margin-top:10px' }, openers(offer))));
 };
+
+// ---- screenshots, part of Share ----
+let shots = null;
+async function loadShots() { if (S.installed) shots = await api('shots'); }
+const pic = (kind, x) => kind + '/' + encodeURIComponent(x.name) + '?' + Date.parse(x.at);
+const shotCard = x => h('button.shot', { onclick: () => showShot(x), oncontextmenu: e => shotMenu(e, x), 'aria-label': 'Screenshot from ' + day2(x.at) }, h('img', { src: pic('thumb', x), loading: 'lazy', alt: '', draggable: 'false' }), h('span', ago(x.at)));
+const copyShot = tryit(async x => {
+  // The clipboard only takes PNG, which is what the game makes.
+  const make = async () => { const b = await (await fetch(pic('shot', x))).blob(); if (b.type === 'image/png') return b; const c = document.createElement('canvas'), m = await createImageBitmap(b); c.width = m.width; c.height = m.height; c.getContext('2d').drawImage(m, 0, 0); return new Promise(r => c.toBlob(r, 'image/png')); };
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': make() })]);
+  toast('Copied.');
+});
+// The small menu under the right mouse button.
+function closeMenu() { const m = $('#ctx'); if (m) m.remove(); }
+function shotMenu(e, x) {
+  e.preventDefault(); closeMenu();
+  const item = (t, f) => h('button', { role: 'menuitem', onclick: () => { closeMenu(); f(); } }, t);
+  const m = h('div', { id: 'ctx', role: 'menu' }, item('Copy', () => copyShot(x)), item('Open file', () => openShot(x)));
+  ($('dialog[open]') || document.body).append(m); // a dialog lies above everything outside it
+  m.style.left = Math.min(e.clientX, innerWidth - m.offsetWidth - 6) + 'px'; m.style.top = Math.min(e.clientY, innerHeight - m.offsetHeight - 6) + 'px';
+  m.firstChild.focus({ focusVisible: false });
+}
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#ctx')) closeMenu(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctx')) { e.preventDefault(); e.stopPropagation(); closeMenu(); } }, true);
+document.addEventListener('wheel', closeMenu, { passive: true });
+addEventListener('blur', closeMenu);
+const openShot = tryit(x => api('shot/open', { name: x.name }));
+// New ones show up by themselves, also while the game runs.
+async function watchShots() {
+  if (page !== 'shots' && page !== 'share' || !shots) return;
+  const key = l => l.map(x => x.name + x.at).join('|'), old = key(shots);
+  await loadShots();
+  if (key(shots) !== old) draw();
+}
+async function showShot(x) {
+  for (;;) {
+    const i = shots.findIndex(y => y.name === x.name); if (i < 0) return;
+    const v = await dialog(day2(x.at), h('img.big', { src: pic('shot', x), alt: 'Screenshot', oncontextmenu: e => shotMenu(e, x) }), [['Open file', 'file', 'left'], [i > 0 ? 'Newer' : null, 'prev'], [i < shots.length - 1 ? 'Older' : null, 'next'], ['Copy', 'copy', 'main'], ['Close', 0]].filter(b => b[0]));
+    if (v === 'prev') x = shots[i - 1] || x; else if (v === 'next') x = shots[i + 1] || x; else if (v === 'file') await openShot(x); else if (v === 'copy') await copyShot(x); else return;
+  }
+}
+pages.shots = () => plate('Screenshots', shots ? shots.length ? plural(shots.length, 'screenshot') + '. Right-click one to copy it.' : 'None yet. Press F2 in the game to take one.' : null,
+  [h('button.btn.small', { onclick: () => open('screenshots') }, 'Open folder'), h('button.btn.small', { onclick: () => go('share') }, 'Back to Share')],
+  h('div.shots', (shots || []).map(shotCard)));
 
 // ---- testing mode ----
 let testing = null;
@@ -640,6 +733,7 @@ pages.settings = () => {
   const hint = h('p.dim', tip(s.ram));
   return plate('Settings', null, null,
     h('div', h('h2', 'Memory for the game'), h('div', { style: 'display:flex;gap:16px;align-items:center;margin-top:6px' }, h('input', { type: 'range', min: 2048, max, step: 512, value: Math.min(s.ram, max), 'aria-label': 'Memory', oninput: e => { out.textContent = gb(+e.target.value); hint.textContent = tip(+e.target.value); }, onchange: e => setOpt('ram', +e.target.value) }), out), hint),
+    S.testing ? null : toggle('Low-end PC mode', (S.totalRam < 9000 ? 'Recommended for this computer. ' : '') + 'For older computers: shorter view, simple graphics, no shaders, no clouds, few particles, 60 FPS limit and less memory. Turning it off puts your own settings back.', !!S.low, tryit(async v => { try { await api('lowend', { on: v }); toast(v ? 'Low-end PC mode is on.' : 'Your own settings are back.'); } finally { S = await api('state'); draw(); } }), busy() || S.playing || S.engine),
     toggle('Modern Java (LWJGL3ify)', 'Runs the game on Java 21, which is usually smoother. Turn it off if the game does not start.', s.modern !== false, setModern, busy() || S.playing),
     h('div', h('h2', { style: 'margin-bottom:6px' }, 'When the game starts'), h('div.pick', [['minimize', 'Minimize launcher'], ['stay', 'Leave it open'], ['close', 'Close it']].map(([k, t]) => h('button', { 'aria-pressed': String(s.onLaunch === k), onclick: async () => { await setOpt('onLaunch', k); draw(); } }, t)))),
     h('div', h('h2', { style: 'margin-bottom:6px' }, 'Background picture changes every'), h('div.pick', [10, 20, 30, 60].map(n => h('button', { 'aria-pressed': String(s.slideSeconds === n), onclick: async () => { await setOpt('slideSeconds', n); slideAgain(); draw(); } }, n + ' seconds')))),
@@ -658,7 +752,7 @@ pages.settings = () => {
       testing && testing.have && !S.testing ? h('div.tools', { style: 'margin-top:8px' }, h('button.link', { disabled: busy() || S.playing || S.engine, onclick: tryit(async () => { if (await dialog('Delete the testing copy?', h('p', (testing.count ? 'This also deletes the ' + plural(testing.count, 'world') + ' in it. ' : '') + 'Your regular game is not touched. You can set up a new testing copy at any time.'), [['Cancel', false, 'main'], ['Delete it', true]])) await api('testing/delete', {}); }) }, 'Delete the testing copy')) : null),
     newsOf().length ? h('div', h('button.row.fold', { 'aria-expanded': String(newsOpen), onclick: () => { newsOpen = !newsOpen; draw(); } }, h('div.name', "What's new in the launcher " + S.launcher)),
       newsOpen ? h('div.folded', { style: 'padding:8px 14px' }, notes(newsOf()[0][1]), newsOf().length > 1 ? h('button.link', { onclick: allNews }, 'Older versions') : null) : null) : null,
-    h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/wtNVzeE5QB') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com/') }, 'NTNH website'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
+    h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/wtNVzeE5QB') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com/') }, 'NTNH website'), h('button.btn.small', { onclick: () => crashHelp() }, 'Crash helper'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
     h('p.dim', 'NTNH Launcher ' + S.launcher + ', a fan-made launcher. Nuclear Tech: New Horizons and its artwork are by Bufka2011 and the NTNH team. ' + S.engineName + ' (GPL-3.0) runs underneath and handles sign-in. LWJGL3ify is by eigenraven and the GTNH team. Not made or endorsed by Mojang or Microsoft. ', h('button.link', { onclick: tryit(async () => { const l = await api('licenses'); await dialog('Licenses', h('p', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, l.text), [['Close', 0, 'main']]); }) }, 'Licenses')));
 };
 
