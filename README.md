@@ -5,12 +5,14 @@
 [![Watch the Nuclear Tech: New Horizons trailer](https://img.youtube.com/vi/vRPZX2XQVxk/maxresdefault.jpg)](https://www.youtube.com/watch?v=vRPZX2XQVxk)
 
 A Windows installer and launcher for Nuclear Tech: New Horizons. It is one Go program with its page (HTML, CSS and
-JavaScript) built in, shown in a WebView2 window. Prism Launcher runs underneath for sign-in and starting the game.
+JavaScript) built in, shown in a WebView2 window. [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher), a fork
+of Prism Launcher, runs underneath for sign-in and starting the game.
 
 ## Download
 
 Get `NTNH-Launcher.zip` from the [Releases page](https://github.com/NTNewHorizons/launcher/releases), take `NTNH Launcher.exe` out of it and open it. You need Windows 10 or 11.
 You can sign in with a Microsoft account that owns Minecraft: Java Edition, or add an offline account in the launcher.
+Servers in online mode only let Microsoft accounts in.
 Windows may warn that the file is not signed: press More info, then Run anyway.
 
 To remove it, delete the `NTNH Launcher` folder you installed to (this also deletes the worlds in it), its shortcuts, and
@@ -43,7 +45,7 @@ each release that is published.
 | `launcher/config.go` | keeping the player's config changes through a pack update |
 | `launcher/share.go` | setup codes, setup files, bringing over an old install |
 | `launcher/worlds.go` | worlds, servers, player counts |
-| `launcher/engine.go`, `prism.go`, `account.go`, `modern.go` | Prism, Java, sign-in, LWJGL3ify, starting the game |
+| `launcher/engine.go`, `prism.go`, `account.go`, `modern.go` | Freesm Launcher, Java, sign-in, LWJGL3ify, starting the game |
 | `launcher/assets` | artwork, backgrounds, the helper mod |
 | `quickjoin` | source of the helper mod (`ntnh-quickjoin.jar`) |
 | `third_party` | three unmodified open source libraries |
@@ -53,6 +55,19 @@ icon, remake the resource file with https://github.com/akavel/rsrc:
 `rsrc -arch amd64 -manifest app.manifest -ico icon.ico -o rsrc_windows_amd64.syso`
 
 `go test .` runs the tests. Off Windows, the same code runs without a window for testing (`os_other.go`, `fake.go`).
+
+## Freesm Launcher
+
+`prism.go` lists the Freesm versions the launcher may download, newest first, each with its SHA-256. A download that does
+not match is refused, and an older version is only used when a newer one is gone from GitHub.
+
+After installing Freesm, the launcher writes its version to `engine/version.txt`. Before the game starts, it downloads Freesm
+again when that is not the first version in the list, or when `freesmlauncher.exe` is missing. This also replaces the Prism
+Launcher of older installs, which has no such file; accounts, settings and worlds are kept. When the download fails, the
+Freesm version that is there still starts the game.
+
+To move to a new version, put it at the top of the list with the SHA-256 GitHub shows for
+`FreesmLauncher-Windows-MinGW-w64-Portable-<version>.zip`.
 
 ## Testing mode
 
@@ -82,13 +97,16 @@ item names to `ntnh-names.txt`, which the config editor shows in recipes. It is 
 
 ## What it connects to
 
-- `github.com`, `api.github.com`, `raw.githubusercontent.com`: the pack, its server list, test branches, Prism Launcher, LWJGL3ify, mods hosted there
+- `github.com`, `api.github.com`, `raw.githubusercontent.com`: the pack, its server list, test branches, LWJGL3ify, mods hosted there
+- `github.com/FreesmTeam`: Freesm Launcher (fixed versions with SHA-256 checks, in `prism.go`)
 - `github.com/adoptium`: Java 8 and 21 (fixed versions with SHA-256 checks, in `engine.go`)
 - `api.modrinth.com`, `cdn.modrinth.com`, `api.cfwidget.com`, `edge.forgecdn.net`: mods and newer versions
 - `modrinth.com`, `www.curseforge.com`: shown in the launcher's Add mods window
 - the servers in the list, to show who is online
 
-There are no statistics, no tracking and no server of its own. Sign-in happens inside Prism Launcher; the launcher reads
+Freesm Launcher makes its own connections: to Microsoft for sign-in, and to Mojang, Forge and Prism Launcher for the game files.
+
+There are no statistics, no tracking and no server of its own. Sign-in happens inside Freesm Launcher; the launcher reads
 the account names from `accounts.json` and can add or remove offline accounts in it. The page talks to the program over
 127.0.0.1 with a random address that is new on every start.
 
@@ -97,7 +115,7 @@ the account names from `accounts.json` and can add or remove offline accounts in
 - NTNH's artwork and backgrounds: Bufka2011 and the NTNH team, CC BY-NC-SA 4.0 (ignis_70494, toast3113, bocan)
 - Fonts Jersey 15 and Barlow: SIL Open Font License 1.1, in `licenses`
 - `third_party`: each library has its own license file
-- Downloaded while running, not included: Prism Launcher (GPL-3.0), Eclipse Temurin (GPL-2.0 with Classpath Exception), LWJGL3ify (see its page)
+- Downloaded while running, not included: Freesm Launcher (GPL-3.0, a fork of Prism Launcher), Eclipse Temurin (GPL-2.0 with Classpath Exception), LWJGL3ify (see its page)
 
 The launcher's own code is under the MIT License, in `LICENSE`. That does not cover the artwork above.
 

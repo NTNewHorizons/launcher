@@ -19,7 +19,7 @@ import (
 	_ "embed"
 )
 
-// Prism Launcher (GPL-3.0) is downloaded unmodified from its own GitHub page and does the
+// Freesm Launcher (GPL-3.0), a fork of Prism Launcher, is downloaded from its own GitHub page and does the
 // Microsoft sign-in, the Minecraft and Forge files, and the actual start of the game. See prism.go.
 
 //go:embed assets/ntnh-quickjoin.jar
@@ -27,30 +27,64 @@ var quickJoinBytes []byte
 
 func (a *App) engineExe() string { return filepath.Join(a.root, "engine", eng.exe) }
 
+func (a *App) engineVersionFile() string { return filepath.Join(a.root, "engine", "version.txt") }
+
+// engineVersion is the version this launcher put in the install. It is empty when the program is missing, and for the
+// Prism Launcher of older installs, which has no such file.
+func (a *App) engineVersion() string {
+	if !exists(a.engineExe()) {
+		return ""
+	}
+	b, _ := os.ReadFile(a.engineVersionFile())
+	return strings.TrimSpace(string(b))
+}
+
+// ensureEngine gets the engine when the one in the install is not the version this launcher wants.
 func (a *App) ensureEngine(ctx context.Context, t *Task) error {
-	if exists(a.engineExe()) {
+	have := a.engineVersion()
+	if have == eng.builds[0].version {
 		return nil
 	}
-	t.Stage("Downloading "+eng.name+", which starts the game", "bytes", 0)
-	tmp := a.own("prism.zip")
+	err := a.getEngine(ctx, t, have)
+	if err != nil && have != "" && ctx.Err() == nil && exists(a.engineExe()) { // another version still starts the game
+		logf("%s stays at %s: %v", eng.name, have, err)
+		return nil
+	}
+	return err
+}
+
+func (a *App) getEngine(ctx context.Context, t *Task, have string) error {
+	if e, g := running(a.root); g || e && engineWindow(a.root) {
+		return errors.New("The launcher has to replace the program that starts the game. Close Minecraft and " + eng.name + " or Prism Launcher, then try again.")
+	} else if e {
+		endEngine(a.root)
+	}
+	tmp := a.own("engine.zip")
 	if err := os.MkdirAll(a.own(), 0o755); err != nil {
 		return err
 	}
+	defer os.Remove(tmp)
 	var err error
-	for _, v := range eng.urls {
-		if err = download(ctx, v, tmp, t.Add); err == nil {
-			break
+	for _, b := range eng.builds {
+		if b.version == have {
+			return nil
+		}
+		t.Stage("Downloading "+eng.name+", which starts the game", "bytes", 0)
+		if err = download(ctx, b.url(), tmp, t.Add); err == nil {
+			if h, e := hashFile(tmp, sha256.New()); e != nil || !strings.EqualFold(h, b.sum) {
+				return errors.New("the " + eng.name + " download arrived damaged; try again")
+			}
+			if err := unpack(tmp, filepath.Join(a.root, "engine"), eng.exe); err != nil {
+				return err
+			}
+			return os.WriteFile(a.engineVersionFile(), []byte(b.version+"\n"), 0o644)
 		}
 		var he *httpError
 		if !errors.As(err, &he) || he.code != 404 {
-			break
+			return err
 		}
 	}
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
-	return unpack(tmp, filepath.Join(a.root, "engine"), eng.exe)
+	return err
 }
 
 // unpack extracts a zip, dropping the folders above the file named by anchor.
@@ -99,8 +133,18 @@ func unpack(zipPath, dest, anchor string) error {
 			return err
 		}
 	}
-	os.RemoveAll(dest)
-	return replaceFile(next, dest)
+	// The old folder is moved away whole, so a failure never leaves half of one.
+	old := dest + ".old"
+	os.RemoveAll(old)
+	if err := replaceFile(dest, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the folder %s is in use; close Minecraft and try again", dest)
+	}
+	if err := replaceFile(next, dest); err != nil {
+		os.Rename(old, dest)
+		return err
+	}
+	os.RemoveAll(old)
+	return nil
 }
 
 func (a *App) javaExe(v string) string {
@@ -199,7 +243,7 @@ func iniQuote(s string) string {
 
 const javaArgs = "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:MaxGCPauseMillis=100 -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=50 -XX:G1HeapRegionSize=16M -Dfml.readTimeout=180 -Dfml.loginTimeout=180"
 
-// prepare writes everything Prism needs to know about the game.
+// prepare writes everything the engine needs to know about the game.
 func (a *App) prepare() error {
 	theme := filepath.Join(a.root, "themes", "ntnh")
 	if err := os.MkdirAll(filepath.Join(theme, "resources"), 0o755); err != nil {
@@ -207,11 +251,24 @@ func (a *App) prepare() error {
 	}
 	os.WriteFile(filepath.Join(theme, "theme.json"), []byte(prismTheme), 0o644)
 	os.WriteFile(filepath.Join(theme, "themeStyle.css"), []byte(prismCSS), 0o644)
+	// Without these files it asks to copy the data of a Prism Launcher the player has elsewhere.
+	for _, n := range []string{"PineconeMC", "Prism Launcher", "PolyMC", "MultiMC"} {
+		if p := filepath.Join(a.root, n+"_nomigrate.txt"); !exists(p) {
+			os.WriteFile(p, nil, 0o644)
+		}
+	}
+	cfg := filepath.Join(a.root, eng.cfg)
+	if old := filepath.Join(a.root, oldEngineCfg); !exists(cfg) && exists(old) { // keeps settings such as a proxy
+		if err := copyFile(old, cfg); err != nil {
+			return err
+		}
+	}
 	host, _ := os.Hostname()
-	if err := setINI(filepath.Join(a.root, eng.cfg), map[string]string{
+	if err := setINI(cfg, map[string]string{
 		"AutomaticJavaDownload": "false", "AutomaticJavaSwitch": "false", "IgnoreJavaWizard": "true",
 		"UserAskedAboutAutomaticJavaDownload": "true", "ShowConsole": "false", "ShowConsoleOnError": "true",
 		"InstanceDir": "instances", "LastHostname": host,
+		"FlameKeyShouldBeFetchedOnStartup": "false", // else its first start asks for a CurseForge key
 	}, map[string]string{
 		"ConfigVersion": "1.3", "Language": "en_US", "ApplicationTheme": "ntnh", "IconTheme": "flat_white",
 		"SelectedInstance": a.instance(),
@@ -234,6 +291,7 @@ func (a *App) prepare() error {
 		"InstanceType": "OneSix", "name": strings.ReplaceAll(a.instance(), "-", " "), "OverrideMemory": "true", "MinMemAlloc": "512", "MaxMemAlloc": fmt.Sprint(outer),
 		"LowMemWarning": "false", "OverrideJavaLocation": "true", "JavaPath": slash(a.javaExe("8")), "IgnoreJavaCompatibility": "true",
 		"OverrideJavaArgs": "true", "JvmArgs": iniQuote(args),
+		"UseOptimizedJvmArgs": "false", "GarbageCollectorPreset": "None", // else it adds its own after ours
 	}, map[string]string{"ConfigVersion": "1.3", "iconKey": "default"}); err != nil {
 		return err
 	}
@@ -355,7 +413,7 @@ func (a *App) play(ctx context.Context, t *Task, j *Joined) (any, error) {
 	logged, before := a.logEnd(), time.Now()
 	args := []string{"-d", a.root, "-l", a.instance()}
 	p := a.player()
-	// Not -o for an offline account: it stops Prism from downloading the game files.
+	// Not -o for an offline account: it stops the engine from downloading the game files.
 	if p.name != "" && (p.offline || p.name == a.st.Settings.Account) {
 		if err := a.putFirst(p); err != nil {
 			return nil, err

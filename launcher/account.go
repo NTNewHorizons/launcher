@@ -92,7 +92,7 @@ func (a *App) accountsJSON() (map[string]any, error) {
 	root := map[string]any{}
 	if len(bytes.TrimSpace(b)) > 0 {
 		if err := json.Unmarshal(b, &root); err != nil || root == nil {
-			return nil, errors.New("The accounts file could not be read. Open Prism Launcher to fix it.")
+			return nil, errors.New("The accounts file could not be read. Open " + eng.name + " to fix it.")
 		}
 	}
 	if _, ok := root["formatVersion"]; !ok {
@@ -100,7 +100,7 @@ func (a *App) accountsJSON() (map[string]any, error) {
 	}
 	if v, ok := root["accounts"]; ok {
 		if _, ok := v.([]any); !ok {
-			return nil, errors.New("The accounts file could not be read. Open Prism Launcher to fix it.")
+			return nil, errors.New("The accounts file could not be read. Open " + eng.name + " to fix it.")
 		}
 	} else {
 		root["accounts"] = []any{}
@@ -191,7 +191,7 @@ func activateOne(list []any) {
 	}
 }
 
-// putFirst moves an account ahead of others with the same name. Prism is told only a name and takes the first match.
+// putFirst moves an account ahead of others with the same name. Freesm is told only a name and takes the first match.
 func (a *App) putFirst(p account) error {
 	a.accMu.Lock()
 	defer a.accMu.Unlock()
@@ -253,7 +253,7 @@ func (a *App) shownAccounts() []shownAccount {
 	return out
 }
 
-// player is who the game starts as: the one picked here, else Prism's own choice.
+// player is who the game starts as: the one picked here, else Freesm's own choice.
 func (a *App) player() account {
 	l := a.accountList()
 	if p := a.st.Settings.Account; p != "" {
@@ -278,7 +278,7 @@ func (a *App) player() account {
 
 var errPrismOpen = errors.New(eng.name + " is still open. Close it and try again.")
 
-// signIn shows only Prism's sign-in. Asked to start the game as a profile that does not exist, Prism runs its sign-in
+// signIn shows only Freesm's sign-in. Asked to start the game as a profile that does not exist, it runs its sign-in
 // when nobody is signed in and then opens nothing else, not even its own main window. It stays running unseen after
 // that, so it is ended here.
 func (a *App) signIn(ctx context.Context, t *Task) (bool, error) {
@@ -334,7 +334,7 @@ wait:
 	return len(a.accountList()) > 0, ctx.Err()
 }
 
-// accounts signs in the first account on its own. With one signed in, it opens Prism, which manages them.
+// accounts signs in the first account on its own. With one signed in, it opens Freesm, which manages them.
 func (a *App) accounts(ctx context.Context, t *Task) (any, error) {
 	if err := a.ensureEngine(ctx, t); err != nil {
 		return nil, err
