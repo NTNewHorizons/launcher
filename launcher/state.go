@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.9.4"
+const launcherVersion = "1.9.5"
 
 type Settings struct {
 	RAM             int    `json:"ram"` // MB
