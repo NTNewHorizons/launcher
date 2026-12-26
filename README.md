@@ -4,8 +4,8 @@
 
 [![Watch the Nuclear Tech: New Horizons trailer](https://img.youtube.com/vi/vRPZX2XQVxk/maxresdefault.jpg)](https://www.youtube.com/watch?v=vRPZX2XQVxk)
 
-A Windows installer and launcher for Nuclear Tech: New Horizons. It is one Go program with its page (HTML, CSS and
-JavaScript) built in, shown in a WebView2 window. [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher), a fork
+An installer and launcher for Nuclear Tech: New Horizons, for Windows, Linux and Mac. It is one Go program with its page
+(HTML, CSS and JavaScript) built in, shown in a WebView2 window on Windows and in a browser window elsewhere. [Freesm Launcher](https://github.com/FreesmTeam/FreesmLauncher), a fork
 of Prism Launcher, runs underneath for sign-in and starting the game.
 
 ## Download
@@ -15,21 +15,24 @@ You can sign in with a Microsoft account that owns Minecraft: Java Edition, or a
 Servers in online mode only let Microsoft accounts in.
 Windows may warn that the file is not signed: press More info, then Run anyway.
 
+On Linux, get `NTNH-Launcher-Linux.tar.gz`, and on a Mac `NTNH-Launcher-Mac.zip`. See [Linux](#linux) and [Mac](#mac).
+
 To remove it, delete the `NTNH Launcher` folder you installed to (this also deletes the worlds in it), its shortcuts, and
 the `NTNH Launcher Data` folder in `%LOCALAPPDATA%`.
 
 ## Building
 
 1. Install Go 1.27 or newer from https://go.dev/dl/
-2. Run `build.bat`
+2. Run `build.bat` on Windows, `sh build-linux.sh` for Linux, or `sh build-mac.sh` on a Mac
 
 Everything else it needs is in this folder. From another system:
 
     cd launcher
     GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o "../NTNH Launcher.exe" .
 
-`.github/workflows/build.yml` does the same on GitHub: it tests and builds every push, and adds `NTNH-Launcher.zip` to
-each release that is published.
+`.github/workflows/build.yml` does the same on GitHub for all three: it tests and builds every push to `master` and every
+pull request, and adds `NTNH-Launcher.zip`, `NTNH-Launcher-Linux.tar.gz` and `NTNH-Launcher-Mac.zip` to each release that
+is published.
 
 ## What is where
 
@@ -66,8 +69,11 @@ again when that is not the first version in the list, or when `freesmlauncher.ex
 Launcher of older installs, which has no such file; accounts, settings and worlds are kept. When the download fails, the
 Freesm version that is there still starts the game.
 
-To move to a new version, put it at the top of the list with the SHA-256 GitHub shows for
-`FreesmLauncher-Windows-MinGW-w64-Portable-<version>.zip`.
+To move to a new version, put it at the top of each list with the SHA-256 GitHub shows for its file:
+
+- `prism.go`: `FreesmLauncher-Windows-MinGW-w64-Portable-<version>.zip`
+- `os_linux.go`: `FreesmLauncher-Linux-Qt6-Portable-<version>.tar.gz`
+- `os_darwin.go`: `FreesmLauncher-macOS-<version>.zip`
 
 ## Testing mode
 
@@ -139,15 +145,15 @@ Releases are not signed yet. The plan is to apply to the SignPath Foundation's p
 `launcher/os_linux.go` and needs the build tag `release`; without it, a build outside Windows is the test version.
 
 - The page opens as a window of its own in Chrome, Chromium, Brave, Edge or Vivaldi, or as a tab in another browser.
-- It downloads Prism Launcher and Java for Linux (fixed versions with SHA-256 checks, in `os_linux.go`).
+- It downloads Freesm Launcher and Java for Linux (fixed versions with SHA-256 checks, in `os_linux.go`).
 - Modrinth and CurseForge open in the browser. For half an hour after that, a 1.7.10 mod that arrives in the Downloads
   folder is copied into the game.
 
 ## Mac
 
 `build-mac.sh` makes `NTNH-Launcher-Mac.zip` on a Mac, for Intel and Apple chips. The code is in `launcher/os_darwin.go`. It works
-like the Linux version. The program that starts the game is not chosen yet, so for now it installs the pack but cannot start it:
-set `eng` and `engineURL` in `init` there, as `os_linux.go` does, and take out the `engineMissing` line.
+like the Linux version, with Freesm Launcher and Java for Macs. On Apple chips, Java 8 runs through Rosetta; the launcher
+says how to install it when it is missing.
 
 The app is not signed with a paid Apple account. The first time, macOS refuses to open it; allow it under System Settings,
 Privacy & Security, Open Anyway.

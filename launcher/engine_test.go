@@ -79,8 +79,9 @@ func TestEnsureEngine(t *testing.T) {
 			a := &App{root: t.TempDir()}
 			dir := filepath.Join(a.root, "engine")
 			if c.exe != "" {
-				os.MkdirAll(dir, 0o755)
-				os.WriteFile(filepath.Join(dir, c.exe), []byte(c.has), 0o644)
+				p := filepath.Join(dir, c.exe)
+				os.MkdirAll(filepath.Dir(p), 0o755) // on a Mac it is inside an app
+				os.WriteFile(p, []byte(c.has), 0o644)
 				if c.has != "" {
 					os.WriteFile(a.engineVersionFile(), []byte(c.has), 0o644)
 				}

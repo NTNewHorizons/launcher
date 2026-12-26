@@ -21,10 +21,13 @@ import (
 const javaFile = "java"
 
 func init() {
-	eng.name, eng.exe, eng.cfg = "Prism Launcher", "PrismLauncher", "prismlauncher.cfg" // the start script of the portable package
-	eng.builds = []engineBuild{{"12.0.0", "2a3e849fa41c1b19721c13d8b9a4058eb883ba75bcd8986982811fbb5b4390bb"}}
+	eng.exe = "FreesmLauncher" // the start script of the portable package
+	eng.builds = []engineBuild{
+		{"3.1.0", "91130ca4d286729bf63e50a9f9cd51fbf88bfae51981758732ca2d6e772922a6"},
+		{"3.0.0", "c015bda5da96a37d62992691c934acee708d5c60ec9f53abc66096b551b9274d"},
+	}
 	engineURL = func(v string) string {
-		return "https://github.com/PrismLauncher/PrismLauncher/releases/download/" + v + "/PrismLauncher-Linux-Qt6-Portable-" + v + ".tar.gz"
+		return "https://github.com/FreesmTeam/FreesmLauncher/releases/download/" + v + "/FreesmLauncher-Linux-Qt6-Portable-" + v + ".tar.gz"
 	}
 	javaBuilds["8"] = struct{ url, sum string }{"https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_linux_hotspot_8u514b01.tar.gz", "b3e38dc60261a548fe83d297bf6faf7880f1b84f7d48e5741f3c6f3c3021cd4d"}
 	javaBuilds["21"] = struct{ url, sum string }{"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"}

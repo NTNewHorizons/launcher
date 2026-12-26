@@ -121,6 +121,5 @@ func unpackTar(p, dest, anchor string) error {
 			return err
 		}
 	}
-	os.RemoveAll(dest)
-	return replaceFile(next, dest)
+	return swapIn(next, dest)
 }

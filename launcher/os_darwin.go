@@ -21,9 +21,28 @@ import (
 const javaFile = "java"
 
 func init() {
-	// The program that starts the game still has to be chosen for the Mac. Set eng and engineURL here, as os_linux.go
-	// does, and take this line out.
-	engineMissing = "The Mac version cannot start the game yet: the program that does that is not set up for Macs."
+	eng.exe = "Freesm Launcher.app/Contents/MacOS/freesmlauncher"
+	eng.builds = []engineBuild{
+		{"3.1.0", "1020d1638e9ad986182daac32a35b47720c7bfbefd388bad394e4c72128d76cd"},
+		{"3.0.0", "4419666a23622f6081cef3633190e6e8d029759c3424bc3aa241decdda6bd041"},
+	}
+	engineURL = func(v string) string {
+		return "https://github.com/FreesmTeam/FreesmLauncher/releases/download/" + v + "/FreesmLauncher-macOS-" + v + ".zip"
+	}
+	// ditto keeps the links, the permissions and the parts of the signature that a Mac app needs.
+	unzipApp = func(zip, dest string) error {
+		if b, err := exec.Command("/usr/bin/ditto", "-x", "-k", zip, dest).CombinedOutput(); err != nil {
+			logf("ditto: %v %s", err, b)
+			return errors.New("the download could not be unpacked")
+		}
+		return nil
+	}
+	javaCheck = func(v string) error {
+		if v == "8" && runtime.GOARCH == "arm64" && exec.Command("/usr/bin/arch", "-x86_64", "/usr/bin/true").Run() != nil {
+			return errors.New("This Mac needs Rosetta to run Minecraft 1.7.10. Open Terminal, run softwareupdate --install-rosetta, then try again.")
+		}
+		return nil
+	}
 	javaBuilds["8"] = struct{ url, sum string }{"https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_mac_hotspot_8u514b01.tar.gz", "5690d86985a82616ce20befdf9d8d920460acca63e2eeacd37b5fff0b8b2c734"}
 	arch, sum := "x64", "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0"
 	if runtime.GOARCH == "arm64" { // Java 8 has no such build and runs through Rosetta

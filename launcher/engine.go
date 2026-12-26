@@ -25,11 +25,12 @@ import (
 //go:embed assets/ntnh-quickjoin.jar
 var quickJoinBytes []byte
 
-// engineURL is set where the engine is not the one in prism.go: on Linux.
-var engineURL func(version string) string
-
-// engineMissing is what to say where no engine is chosen yet: on the Mac.
-var engineMissing string
+// These are set where Windows does it differently.
+var (
+	engineURL func(version string) string  // the package for this system: on Linux and the Mac
+	javaCheck func(v string) error         // whether this computer can run that Java: on the Mac
+	unzipApp  func(zip, dest string) error // unpacks a zip that holds a Mac app
+)
 
 func (a *App) engineExe() string { return filepath.Join(a.root, "engine", eng.exe) }
 
@@ -54,9 +55,6 @@ func (a *App) engineVersion() string {
 
 // ensureEngine gets the engine when the one in the install is not the version this launcher wants.
 func (a *App) ensureEngine(ctx context.Context, t *Task) error {
-	if engineMissing != "" {
-		return errors.New(engineMissing)
-	}
 	have := a.engineVersion()
 	if have == eng.builds[0].version {
 		return nil
@@ -109,6 +107,17 @@ func unpack(zipPath, dest, anchor string) error {
 	if isGzip(zipPath) {
 		return unpackTar(zipPath, dest, anchor)
 	}
+	if unzipApp != nil {
+		next := dest + ".new"
+		os.RemoveAll(next)
+		if err := unzipApp(zipPath, next); err != nil {
+			return err
+		}
+		if !exists(filepath.Join(next, anchor)) {
+			return fmt.Errorf("the download does not contain %s", anchor)
+		}
+		return swapIn(next, dest)
+	}
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -153,7 +162,11 @@ func unpack(zipPath, dest, anchor string) error {
 			return err
 		}
 	}
-	// The old folder is moved away whole, so a failure never leaves half of one.
+	return swapIn(next, dest)
+}
+
+// swapIn puts a new folder in place of the old one. The old one is moved away whole, so a failure never leaves half of one.
+func swapIn(next, dest string) error {
 	old := dest + ".old"
 	os.RemoveAll(old)
 	if err := replaceFile(dest, old); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -179,6 +192,11 @@ var javaBuilds = map[string]struct{ url, sum string }{
 }
 
 func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
+	if javaCheck != nil {
+		if err := javaCheck(v); err != nil {
+			return err
+		}
+	}
 	if exists(a.javaExe(v)) {
 		return nil
 	}
