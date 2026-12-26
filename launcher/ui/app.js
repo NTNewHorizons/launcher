@@ -1,0 +1,937 @@
+'use strict';
+const $ = s => document.querySelector(s);
+// h('div.row', {onclick}, ...children): text always goes in as text, never as HTML.
+function h(tag, a, ...kids) {
+  const [t, ...cls] = tag.split('.');
+  const e = document.createElement(t);
+  if (cls.length) e.className = cls.join(' ');
+  if (a && (typeof a !== 'object' || a instanceof Node || Array.isArray(a))) { kids.unshift(a); a = null; }
+  for (const [k, v] of Object.entries(a || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v;
+    else if (['checked', 'value', 'disabled'].includes(k)) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat(9)) if (k != null && k !== false) e.append(k);
+  return e;
+}
+async function api(name, body, raw) {
+  let r;
+  try {
+    r = await fetch('api/' + name, body === undefined ? {} : { method: 'POST', body: raw ? body : JSON.stringify(body) });
+  } catch { throw new Error('The launcher stopped answering. Close it and open it again.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+let toastT;
+function toast(msg, err) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = err ? 'err' : ''; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, err ? 9000 : 4000);
+}
+const tryit = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message, true); } };
+const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB';
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+const gb = mb => (mb / 1024).toFixed(1).replace('.0', '') + ' GB';
+function ago(d) {
+  const s = (Date.now() - new Date(d)) / 1000;
+  if (!(s < 4e8)) return 'never';
+  if (s < 90) return 'just now';
+  if (s < 5400) return Math.round(s / 60) + ' minutes ago';
+  if (s < 129600) return plural(Math.round(s / 3600), 'hour') + ' ago';
+  if (s < 86400 * 45) return plural(Math.round(s / 86400), 'day') + ' ago';
+  return new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+const day = d => new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+const open = (What, URL) => tryit(() => api('open', { What, URL }))();
+
+let S = {}, boot = {}, page = 'home', rel = null, relErr = '', seenTask = 0, wasPlaying = false;
+let mods = null, modQ = '', modF = 'all', found = null, places = null;
+const busy = () => S.task && !S.task.finished;
+
+// ---- dialogs ----
+function dialog(title, body, buttons) {
+  const d = $('#dlg');
+  return new Promise(res => {
+    let val = null;
+    const done = v => { val = v; d.close(); };
+    d.replaceChildren(
+      h('div.head', h('h2', title)),
+      h('div.scroll.stack', body),
+      h('div.foot', buttons.map(([label, v, kind]) => h('button.btn' + (kind ? '.' + kind : ''), { onclick: () => done(v) }, label))));
+    d.onclose = () => res(val);
+    if (d.open) d.close();
+    d.showModal();
+    (d.querySelector('.foot .main') || d.querySelector('.foot button')).focus();
+  });
+}
+const names = l => h('ul.cols', (l || []).map(x => h('li', x)));
+const part = (title, l) => l && l.length ? h('div', h('h3', title), names(l)) : null;
+
+function reportBody(r) {
+  if (!r) return [];
+  return [
+    r.fresh ? null : h('p', r.downloaded ? 'Downloaded ' + bytes(r.downloaded) + '.' : 'Nothing had to be downloaded.'),
+    (r.notes || []).map(n => h('p', n)),
+    part('Mods you added, still on', (r.added || []).filter(x => !(r.clashes || []).includes(x))), part('Mods you added, switched off', r.addedOff),
+    part('Still turned off, as you had them', r.stillOff),
+    part('New mods', r.modsNew), part('Updated mods', r.modsChanged), part('No longer in the pack', r.modsGone),
+    part('Your own versions, kept', r.keptMods), part('Your changes carried over in', r.keptConfig),
+    part('Turned off because the pack now has them', r.clashes)];
+}
+function setupBody(r) {
+  if (!r) return [];
+  const none = !['off', 'on', 'added', 'changed'].some(k => r[k] && r[k].length) && !r.files;
+  return [
+    none && !(r.notes || []).length ? h('p', 'Everything already matched.') : null,
+    r.files ? h('p', plural(r.files, 'settings file') + ' changed.') : null,
+    part('Turned off', r.off), part('Turned on', r.on), part('Added', r.added), part('Other versions', r.changed),
+    r.missing && r.missing.length ? h('div', h('h3', 'Not included'), h('p', 'These could not be downloaded automatically. Ask for the files if you want them.'), names(r.missing)) : null,
+    (r.notes || []).map(n => h('p.note', n))];
+}
+async function finished(t) {
+  if (t.err) { toast(t.err, true); S = await api('state'); frame(); return refresh(); }
+  const r = t.result || {};
+  await refresh();
+  if (t.kind === 'install') {
+    await dialog('NTNH ' + r.report.version + ' is ready', [
+      h('p', 'Press Play. The first time, a small window asks you to sign in with the Microsoft account that owns Minecraft. It closes by itself, and then the game downloads and starts.'),
+      h('p', 'The game takes a few minutes to load. That is normal for this pack.'), setupBody(r.setup)], [['Got it', 1, 'main']]);
+  } else if (t.kind === 'update' || t.kind === 'repair') {
+    api('boot').then(b => { order = b.backgrounds.sort(() => Math.random() - .5); }).catch(() => {}); // a new pack brings new pictures
+    await dialog(t.kind === 'update' ? 'You are on ' + (S.testing ? 'test version ' : 'NTNH ') + r.report.version : 'Check finished', reportBody(r.report), [['Done', 1, 'main']]);
+  } else if (t.kind === 'undo') toast('The last change was undone.');
+  else if (t.kind === 'accounts') { if (r.ok) toast(r.name ? 'Signed in as ' + r.name + '. Press Play when you are ready.' : 'Signed in.'); else if (r.ok === false) toast('Not signed in. You can do it later, when you press Play.', true); }
+  else if (t.kind === 'play') { if (r.note) toast(r.note, true); else if (r.report) toast('Now on test version ' + r.report.version + '.'); }
+  else if (t.kind === 'testuse') { page = 'home'; await switched(); toast('You are now testing ' + r.name + '.'); }
+  else if (t.kind === 'worldcopy') toast('Copied.');
+  else if (t.kind === 'testgone') toast('The testing copy is deleted.');
+  else if (t.kind === 'setup') await dialog('Setup in place', setupBody(r), [['Done', 1, 'main']]);
+  else if (t.kind === 'bring') await dialog('Brought over', [r.worlds ? h('p', plural(r.worlds, 'world') + ' copied. The originals are untouched.') : null, setupBody(r.report)], [['Done', 1, 'main']]);
+  else if (t.kind === 'modcheck') {
+    await loadMods(); draw();
+    const own = mods.mods.filter(m => m.update && m.kind === 'added').length, pack = mods.mods.filter(m => m.update && m.kind !== 'added').length;
+    toast([own ? plural(own, 'mod') + ' you added can be updated.' : pack ? 'Your mods are up to date.' : 'Nothing newer found.', r.failed ? r.failed + ' could not be checked.' : ''].filter(Boolean).join(' '));
+  }
+  else if (t.kind === 'modupdate') toast('Now on ' + r.label + '.');
+  else if (t.kind === 'modrevert') toast('Back to the pack version.');
+  else if (t.kind === 'add') toast('Added ' + (r.added || []).join(' and ') + '.');
+}
+
+// ---- frame ----
+async function refresh() {
+  if (page === 'mods') await loadMods();
+  if (page === 'config') await configRefresh();
+  if (page === 'places' || page === 'home') await loadPlaces();
+  if (page === 'update') { await loadMods(); await loadReleases(); if (S.testing && !S.version) loadBranches().then(() => { if (page === 'update') draw(); }); }
+  if (page === 'branches') await loadBranches();
+  if (page === 'settings' || page === 'places') testing = S.installed ? await api('testing/info') : null;
+  draw();
+}
+const accounts = tryit(async () => {
+  const l = S.accounts || [];
+  if (!l.length) return api('accounts', {});
+  const v = await dialog('Accounts', [h('p', l.length > 1 ? 'Pick who plays.' : 'You play as ' + l[0] + '.'), l.length > 1 ? h('div.pick', l.map(n => h('button', { 'aria-pressed': String(n === S.player), onclick: async () => { await setOpt('account', n); S = await api('state'); frame(); accounts(); } }, n))) : null,
+    h('p.dim', 'To add or remove an account, the launcher opens ' + S.engineName + ', which looks after them. Click the account name in its top right corner, and close it when you are done.')], [['Add or remove', 1], ['Done', 0, 'main']]);
+  if (v) await api('accounts', {});
+});
+let seenCrash = 0;
+// Runs the setting and the mod file together, and asks first when other mods depend on it.
+const setModern = tryit(async on => {
+  await loadMods();
+  const m = mods.mods.find(x => x.kind === 'launcher');
+  if (m && !S.testing) await setMod(m, on); else await setOpt('modern', on);
+  S = await api('state'); draw();
+});
+async function crashed(c) {
+  const v = await dialog('Minecraft closed by itself', [h('p', 'It did not shut down the normal way.'), c.modern ? h('p', 'If it closed while it was still loading, turning off Modern Java can help. You can turn it back on in Settings.') : null,
+    h('p.dim', 'If it keeps happening, send the newest file in the crash reports folder to someone who can help.')], [['Crash reports', 'log'], ...(c.modern ? [['Turn off Modern Java', 'off']] : []), ['Close', 0, 'main']]);
+  if (v === 'log') open('crash-reports'); if (v === 'off') setModern(false);
+}
+async function poll() {
+  try {
+    const n = await api('state');
+    const before = JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.undo, S.last, busy()]);
+    S = n;
+    const t = S.task;
+    if (t && t.finished && t.id > seenTask) { seenTask = t.id; frame(); finished(t); }
+    else if (before !== JSON.stringify([S.installed, S.testing, S.version, S.testRef, S.playing, S.engine, S.settings, S.player, S.undo, S.last, busy()])) {
+      frame();
+      if (wasPlaying && !S.playing && page === 'home') refresh(); else if (page === 'home' || page === 'update') draw(); else if (page === 'config') refresh();
+    }
+    wasPlaying = S.playing;
+    if (S.crash && S.crash.at !== seenCrash && !$('dialog[open]')) { seenCrash = S.crash.at; crashed(S.crash); }
+    job();
+  } catch (e) { toast(e.message, true); }
+  setTimeout(poll, busy() ? 400 : 1500);
+}
+function job() {
+  const j = $('#job'), t = S.task;
+  const show = !!busy() && !(t.kind === 'play' && t.stage === '');
+  document.body.classList.toggle('working', show);
+  if (!show) { j.hidden = true; j.replaceChildren(); return; }
+  if (!j.firstChild) {
+    j.append(h('div.plate', h('div.in', h('div', h('h3'), h('div.dim.num')), h('button.btn.small', { onclick: tryit(() => api('stop', {})) }, 'Stop'), h('div.bar', { role: 'progressbar' }, h('i')))));
+  }
+  j.hidden = false;
+  const pct = t.total > 0 ? Math.min(100, t.done / t.total * 100) : 0;
+  let d = '';
+  if (t.unit === 'bytes' && t.done > 0) {
+    d = bytes(t.done) + (t.total ? ' of ' + bytes(t.total) : '');
+    if (t.speed > 1e4) {
+      d += ', ' + bytes(t.speed) + ' a second';
+      const s = (t.total - t.done) / t.speed;
+      if (t.total && s > 5) d += s < 90 ? ', about ' + Math.ceil(s / 5) * 5 + ' seconds left' : ', about ' + Math.ceil(s / 60) + ' minutes left';
+    }
+  } else if (t.unit && t.total) d = Math.min(t.done, t.total) + ' of ' + t.total + ' ' + t.unit;
+  j.querySelector('h3').textContent = t.stage || t.title;
+  j.querySelector('.dim').textContent = d || t.title;
+  j.querySelector('button').hidden = !t.canStop;
+  const b = j.querySelector('.bar');
+  b.classList.toggle('wait', !t.total);
+  b.setAttribute('aria-valuenow', Math.round(pct));
+  b.firstChild.style.width = t.total ? pct + '%' : '';
+}
+function frame() {
+  const m = $('#menu');
+  $('#ver').textContent = 'Launcher version ' + S.launcher + (S.testing ? ', testing mode' : '');
+  $('#who').hidden = !S.installed;
+  m.hidden = !S.installed;
+  if (!S.installed) return;
+  const label = S.playing ? 'Playing' : busy() && S.task.kind === 'play' || S.engine ? 'Starting' : 'Play';
+  const b = (id, text, wide) => h('button' + (wide ? '.wide' : '') + (id === 'update' && rel && rel.update ? '.mark' : ''), { onclick: () => go(id), 'aria-current': page === id || id === 'settings' && page === 'config' ? 'page' : null }, text);
+  m.replaceChildren(...[
+    h('button.wide.play', { disabled: label !== 'Play' || busy(), onclick: () => play(null) }, label),
+    S.testing && S.version ? h('button.wide.on', { onclick: () => go('branches'), title: S.testRef }, 'Testing ' + testName()) : null,
+    S.playing ? h('button.wide.on', { onclick: endGame }, 'Close Minecraft') : null,
+    b('places', 'Worlds and servers', true), b('mods', 'Mods'), b('update', 'Update'), b('share', 'Share'), b('settings', 'Settings'),
+    S.testing ? b('branches', 'Testing settings', true) : null,
+    h('button.wide', { id: 'quit', onclick: quit }, quitAsk ? 'Confirm?' : 'Quit')].filter(Boolean));
+  $('#who').replaceChildren(
+    h('span', S.player ? [h('b', S.player), h('span.dim', S.testing ? S.version ? ' on test version ' + S.version : ' in testing mode' : ' on NTNH ' + S.version)] : [h('b', 'Not signed in'), h('span.dim', ' (asked on first Play)')]),
+    h('button.link', { disabled: busy(), onclick: accounts }, S.player ? 'Accounts' : 'Sign in'));
+}
+let quitAsk = 0;
+const quitCalm = () => { if (quitAsk) { clearTimeout(quitAsk); quitAsk = 0; frame(); } };
+document.addEventListener('click', e => { if (!e.target.closest('#quit')) quitCalm(); });
+const quit = tryit(async () => {
+  if (busy() && S.task.kind !== 'play') {
+    if (!await dialog('Quit now?', h('p', S.task.canStop ? 'The launcher is still working. What it already downloaded is kept, and it picks up from there next time.' : 'The launcher is putting files in place. If you quit now, it puts the old ones back next time you open it.'), [['Keep going', false, 'main'], ['Quit', true]])) return;
+  } else if (!quitAsk) { quitAsk = setTimeout(quitCalm, 5000); frame(); $('#quit').focus(); return; }
+  await api('quit', {});
+});
+const endGame = tryit(async () => { if (await dialog('Close Minecraft?', h('p', 'Use this if the game is stuck. Anything it has not saved yet is lost.'), [['Cancel', false], ['Close it', true, 'main']])) await api('game/end', {}); });
+const play = tryit(async j => { if (S.testing && !S.version) return page === 'branches' || go('branches'); await api('play', { join: j }); });
+async function go(p) {
+  page = page === p ? 'home' : p;
+  frame(); draw();
+  $('#page').focus({ preventScroll: true });
+  await tryit(refresh)();
+}
+function draw() {
+  const root = $('#page'), sc = root.querySelector('.scroll'), top = sc ? sc.scrollTop : 0, key = root.dataset.page;
+  const f = document.activeElement, fid = f && f.id;
+  const pos = fid && f.selectionStart;
+  root.replaceChildren((S.installed ? pages[page] : pages.setup)() || '');
+  root.dataset.page = S.installed ? page : 'setup';
+  const n = root.querySelector('.scroll');
+  if (n && key === root.dataset.page) n.scrollTop = top;
+  if (fid) { const e = document.getElementById(fid); if (e && e !== document.activeElement) { e.focus(); try { e.setSelectionRange(pos, pos); } catch { } } }
+}
+// ---- riveted frames ----
+// The frame art is never scaled to fit. Each side is laid out from the art's own pieces, one rivet each, in the two
+// lengths the art uses, so any size comes out in whole pixels with whole rivets.
+const RIVETS = { left: [5, 6, [16, 21, 27, 32, 38, 43, 49, 54, 60, 65, 71, 76], 2], right: [5, 6, [22, 27, 33, 38, 44, 49, 55, 60, 66, 71, 77], 2], top: [10, 11, [37, 48, 59, 70, 81, 115, 125, 136, 147, 158, 169, 214, 224], 4], bottom: [10, 11, [37, 48, 59, 70, 81, 115, 125, 136, 147, 181, 191, 202, 213, 224], 4] };
+let framePx = 2, frameArt = null;
+const frameMade = new Map();
+function framePicture(W, H) {
+  const key = W + 'x' + H; if (frameMade.has(key)) return frameMade.get(key);
+  const c = document.createElement('canvas'), g = c.getContext('2d'), art = frameArt, w = art.width, t = art.height; c.width = W; c.height = H;
+  for (const [x, y, X, Y] of [[0, 0, 0, 0], [w - 9, 0, W - 9, 0], [0, t - 9, 0, H - 9], [w - 9, t - 9, W - 9, H - 9]]) g.drawImage(art, x, y, 9, 9, X, Y, 9, 9);
+  for (const [side, [short, long, at, lead]] of Object.entries(RIVETS)) {
+    const up = side === 'left' || side === 'right', len = (up ? H : W) - 18, n = Math.max(1, Math.floor(len / short)), extra = len - n * short, pieces = { [short]: [], [long]: [] };
+    at.forEach((r, i) => pieces[at[i + 1] - r]?.push(r - lead));
+    for (let i = 0, p = 9; i < n; i++) {
+      const size = Math.floor((i + 1) * extra / n) > Math.floor(i * extra / n) ? long : short, from = pieces[size][i % pieces[size].length];
+      if (up) { const x = side === 'left' ? 0 : w - 9, X = side === 'left' ? 0 : W - 9; g.drawImage(art, x, from, 9, size, X, p, 9, size); }
+      else { const y = side === 'top' ? 0 : t - 9, Y = side === 'top' ? 0 : H - 9; g.drawImage(art, from, y, size, 9, p, Y, size, 9); }
+      p += size;
+    }
+  }
+  if (frameMade.size > 60) frameMade.clear();
+  const url = `url(${c.toDataURL()})`; frameMade.set(key, url); return url;
+}
+function frameFit(e) {
+  const W = Math.round(e.offsetWidth / framePx), H = Math.round(e.offsetHeight / framePx);
+  if (frameArt && W > 120 && H > 40) e.style.borderImageSource = framePicture(W, H);
+}
+const frameWatch = new ResizeObserver(l => l.forEach(x => frameFit(x.target)));
+const frameScale = () => { const d = devicePixelRatio || 1; framePx = Math.max(1, Math.round(2 * d)) / d; document.documentElement.style.setProperty('--px', framePx + 'px'); document.querySelectorAll('.plate,dialog[open]').forEach(frameFit); };
+{
+  const seen = new WeakSet(), look = () => document.querySelectorAll('.plate,dialog').forEach(e => { if (!seen.has(e)) { seen.add(e); frameWatch.observe(e, { box: 'border-box' }); frameFit(e); } });
+  const i = new Image(); i.onload = () => { frameArt = i; frameScale(); look(); }; i.src = 'art/frame.png';
+  new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+  addEventListener('resize', frameScale);
+}
+const plate = (title, sub, tools, ...body) => h('section.plate.full', h('div.head', h('div', h('h1', title), sub ? h('p.dim', sub) : null), tools ? h('div.tools', tools) : null), h('div.scroll.stack', body));
+const toggle = (title, sub, on, f, dis) => h('label.opt', h('span', h('b', title), sub ? h('small', sub) : null), h('input.sw', { type: 'checkbox', role: 'switch', checked: on, disabled: dis, onchange: e => f(e.target.checked) }));
+const setOpt = tryit(async (k, v) => { await api('settings', { [k]: v }); S.settings[k] = v; });
+
+const pages = {};
+
+pages.home = () => {
+  const l = S.last, w = places && places.worlds[0];
+  const c = l || (w ? { kind: 'world', id: w.id, name: w.name, at: w.last } : null);
+  const up = !S.testing && rel && rel.update;
+  if (!c && !up) return null;
+  return h('section.plate', { id: 'home' }, h('div.in', up
+    ? [h('div', h('h2', upName()), h('p.dim', 'You have ' + S.version + '.')), h('button.btn.main', { disabled: busy(), onclick: () => update(up) }, 'Update')]
+    : [h('div', h('h2.clip', c.name), h('p.dim', (c.kind === 'server' ? 'Server, joined ' : 'World, played ') + ago(c.at))), h('button.btn.main', { disabled: busy() || S.playing || S.engine, onclick: () => play({ kind: c.kind, id: c.id, name: c.name }) }, c.kind === 'server' ? 'Rejoin' : 'Continue')]));
+};
+
+// ---- first install ----
+let inst = { drive: '', setup: null, parts: null, shortcut: true };
+pages.setup = () => {
+  if (busy()) return null;
+  const ds = boot.drives || [];
+  if (!inst.drive && ds.length) inst.drive = (ds.slice().sort((a, b) => (b.free > 12e9) - (a.free > 12e9) || (a.letter === 'C' ? -1 : b.letter === 'C' ? 1 : 0))[0]).letter;
+  const d = ds.find(x => x.letter === inst.drive);
+  const small = d && d.free < 6e9;
+  return h('section.plate', h('div.head', h('div', h('h1', S.root ? 'Finish installing NTNH' : 'Install NTNH'), h('p.dim', 'One button gets the newest pack from its official GitHub page, plus Java and everything else it needs.'))),
+    h('div.scroll.stack',
+      S.root ? h('p', 'The install stopped partway. It continues from where it was.') : h('div', h('h3', 'Where to'), h('div.pick', { style: 'margin-top:6px' }, ds.map(x => h('button', { 'aria-pressed': String(x.letter === inst.drive), onclick: () => { inst.drive = x.letter; draw(); } }, x.letter + ':  ' + bytes(x.free) + ' free'))),
+        d ? h('p.dim', { style: 'margin-top:6px' }, d.path) : null, small ? h('p.bad', 'This drive is nearly full. The pack needs about 5 GB.') : null),
+      inst.setup ? h('div', h('h3', 'Setup from ' + (inst.setup.name || 'a friend')), partsList(inst.setup, inst), h('button.link', { onclick: () => { inst.setup = null; draw(); } }, 'Install without it'))
+        : h('div', h('h3', 'Got a setup file?'), h('p.dim', 'From a friend. It copies the mods and settings. You can also do this later.'), h('div.tools', { style: 'margin-top:8px' }, openers(s => { inst.setup = s; inst.parts = null; draw(); }))),
+      h('label.opt', h('span', h('b', 'Put a shortcut on the desktop')), h('input.sw', { type: 'checkbox', role: 'switch', checked: inst.shortcut, onchange: e => inst.shortcut = e.target.checked })),
+      h('div.tools', h('button.btn.main.big', { disabled: !S.root && !d, onclick: tryit(async () => { await api('install', { drive: inst.drive, setup: inst.setup, parts: inst.parts, shortcut: inst.shortcut }); }) }, S.root ? 'Continue' : 'Install'),
+        h('p.dim', 'You need a Microsoft account that owns Minecraft: Java Edition.'))));
+};
+
+// ---- worlds and servers ----
+async function loadPlaces() { if (S.installed) places = await api('places'); }
+let addSrv = false;
+pages.places = () => {
+  const no = busy() || S.playing || S.engine;
+  const ws = places ? places.worlds : [], ss = places ? places.servers : [];
+  const mode = { mine: '', game: '', official: 'Listed by NTNH' };
+  const spare = S.testing && testing ? testing.worlds : [];
+  return plate('Worlds and servers', 'Pick one and the game loads straight into it.', h('button.btn.small', { onclick: () => open('saves') }, 'Worlds folder'),
+    h('div', h('div.head', { style: 'padding:0 0 8px' }, h('h2', 'Servers'), h('button.btn.small', { onclick: () => { addSrv = !addSrv; draw(); if (addSrv) $('#sa').focus(); } }, addSrv ? 'Cancel' : 'Add server')),
+      addSrv ? h('form.tools', { style: 'margin-bottom:8px', onsubmit: e => { e.preventDefault(); tryit(async () => { await api('server/add', { addr: $('#sa').value, name: $('#sn').value }); addSrv = false; await loadPlaces(); draw(); })(); } },
+        h('input', { id: 'sa', type: 'text', placeholder: 'Address', 'aria-label': 'Server address', style: 'flex:2 1 200px' }), h('input', { id: 'sn', type: 'text', placeholder: 'Name (optional)', 'aria-label': 'Server name', style: 'flex:1 1 150px' }), h('button.btn.main', 'Add')) : null,
+      ss.map(s => {
+        const t = s.status;
+        return h('div.row', h('div', h('div.name', s.name), h('div.sub', t ? t.online ? [h('span.good', t.players + ' of ' + t.max + ' playing'), ', ' + t.ping + ' ms' + (t.text ? ', ' + t.text.slice(0, 90) : '')] : h('span.bad', 'Offline') : 'Checking', s.name !== s.addr ? h('div', s.addr) : null, mode[s.kind] ? h('div', mode[s.kind]) : null)),
+          h('div.act', s.kind === 'mine' ? h('button.link', { onclick: tryit(async () => { await api('server/remove', { addr: s.addr }); await loadPlaces(); draw(); }) }, 'Remove') : null,
+            h('button.btn.main', { disabled: no, onclick: () => play({ kind: 'server', id: s.addr, name: s.name }) }, 'Join')));
+      })),
+    h('div', h('h2', { style: 'margin-bottom:8px' }, 'Worlds'),
+      places && !ws.length ? h('p.dim', 'No worlds yet. Press Play and make one in Singleplayer, or ' + (S.testing ? 'copy one from your regular game below.' : 'bring yours over in Settings.')) : null,
+      ws.map(w => h('div.row', h('div', h('div.name', w.name), h('div.sub', (w.hardcore ? 'Hardcore' : w.mode) + ', day ' + (w.days + 1) + ', ' + w.hours.toFixed(w.hours < 10 ? 1 : 0) + ' hours in, ' + bytes(w.size) + '. Played ' + ago(w.last) + '.')),
+        h('div.act', h('button.btn.main', { disabled: no, onclick: () => play({ kind: 'world', id: w.id, name: w.name }) }, 'Open'))))),
+    spare.length ? h('div', h('h2', 'From your regular game'), h('p.dim', { style: 'margin:4px 0 8px' }, 'Makes a copy to test with.'), spare.map(w => h('div.row', h('div', h('div.name', w.name), h('div.sub', bytes(w.size) + '. Played ' + ago(w.last) + '.')), h('div.act', h('button.btn', { disabled: busy() || S.playing, onclick: tryit(() => api('testing/copy', { id: w.id })) }, 'Copy here'))))) : null);
+};
+
+// ---- mods ----
+async function loadMods() { if (S.installed) mods = await api('mods'); }
+const setMod = tryit(async (m, on) => {
+  try {
+    let r = await api('mod/set', { path: m.path, on });
+    if (r.ask) {
+      const l = r.ask.map(x => x.name);
+      const ok = await dialog(on ? m.name + ' needs more' : 'Other mods need ' + m.name, [
+        h('p', on ? 'It does not work without ' + (l.length === 1 ? 'this mod' : 'these mods') + ', which are off now.' : (l.length === 1 ? 'This mod does' : 'These ' + l.length + ' mods do') + ' not start without it. Leaving them on would stop the game from loading.'), names(l)],
+        [['Cancel', false], [on ? 'Turn all on' : 'Turn all off', true, 'main']]);
+      if (ok) await api('mod/set', { path: m.path, on, also: r.ask.map(x => x.path), sure: true });
+    }
+  } finally { await loadMods(); draw(); }
+});
+function addPage() {
+  const bar = (name, sub, f) => h('button.row.way', { type: 'button', onclick: f }, h('div', h('div.name', name), h('div.sub', sub)));
+  return plate('Add mods', null, h('button.btn.small', { onclick: () => { found = null; draw(); } }, 'Back to my mods'), h('div',
+    bar('Download from Modrinth', 'Press Download on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'Modrinth' }))),
+    bar('Download from CurseForge', 'Press Download or Install on a mod and it goes straight into NTNH.', tryit(() => api('mod/site', { path: 'CurseForge' }))),
+    bar('Open mods folder', 'Put any mod .jar file in here to add it.', () => open('mods'))));
+}
+// a mod that was put in the folder shows up as soon as the player is back in the launcher
+addEventListener('focus', async () => {
+  if (page !== 'mods' || !mods || S.testing) return;
+  const had = new Set(mods.mods.map(m => m.path));
+  try { await loadMods(); } catch { return; }
+  const now = mods.mods.filter(m => !had.has(m.path));
+  const wrong = now.find(m => !(m.ids || []).length && !m.core), twice = now.find(m => mods.mods.some(o => o !== m && (o.ids || []).some(i => (m.ids || []).includes(i))));
+  if (wrong) toast(wrong.path.slice(5) + ' is not a mod for Minecraft 1.7.10. Take it out of the folder again.', true);
+  else if (twice) toast('You have ' + twice.name + ' twice now, which stops the game from starting. Take one out of the folder.', true);
+  else if (now.length) toast('Added ' + (now.length > 3 ? now.length + ' mods' : now.map(m => m.name).join(', ')) + '.');
+  draw();
+});
+const addFile = tryit(async f => { const r = await api('mod/file?name=' + encodeURIComponent(f.name), f, true); toast('Added ' + r.name + '.'); found = null; await loadMods(); draw(); });
+function filePick(accept, f) { const i = h('input', { type: 'file', accept }); i.onchange = () => i.files[0] && f(i.files[0]); i.click(); }
+pages.mods = () => {
+  if (!S.testing) return modsPage();
+  found = null;
+  const p = modsPage();
+  for (const x of p.children) x.inert = true;
+  p.append(h('div.cover', { role: 'note' }, h('div', h('h2', 'You cannot change the status of your mods when on a testing version.'))));
+  return p;
+};
+const modsPage = () => {
+  if (found) return addPage();
+  const all = mods ? mods.mods : [];
+  const is = { all: () => true, on: m => m.on, off: m => !m.on, newer: m => m.update, mine: m => m.kind !== 'pack' && m.kind !== 'launcher' };
+  const c = k => all.filter(is[k]).length;
+  const q = modQ.toLowerCase();
+  const list = (modF === 'newer' ? all.slice().sort((a, b) => (b.kind === 'added') - (a.kind === 'added')) : all).filter(is[modF]).filter(m => !q || (m.name + ' ' + m.path + ' ' + (m.ids || []).join(' ')).toLowerCase().includes(q));
+  const checked = mods && new Date(mods.checked) > new Date(2020, 0);
+  return plate('Mods', mods ? c('on') + ' on, ' + c('off') + ' off.' + (checked ? ' Checked for newer versions ' + ago(mods.checked) + '.' : '') : 'Reading the mods folder', [
+    h('button.btn.small', { disabled: busy(), onclick: tryit(() => api('mod/check', {})) }, 'Check for newer'), h('button.btn.small', { onclick: () => { found = true; draw(); } }, 'Add mods')],
+    h('div.tools', h('input', { id: 'mq', type: 'search', placeholder: 'Find a mod', 'aria-label': 'Find a mod', value: modQ, style: 'flex:1 1 180px', oninput: e => { modQ = e.target.value; draw(); } }),
+      h('div.pick', [['all', 'All'], ['on', 'On'], ['off', 'Off'], ['newer', 'Newer'], ['mine', 'Yours']].map(([k, t]) => h('button', { 'aria-pressed': String(modF === k), onclick: () => { modF = k; draw(); } }, t)))),
+    modF === 'newer' && list.some(m => m.kind !== 'added') ? h('p.note', 'Mods that come with NTNH do not need updating here. The pack picks the version of each mod on purpose, and newer ones can break it. They arrive with pack updates once they are ready.') : null,
+    h('div', list.map(m => h('div.row' + (m.on ? '' : '.off'), h('div', { style: 'min-width:0' },
+      h('div.name', m.name, m.version ? h('span.dim', { style: 'font-weight:400;font-size:14px' }, ' ' + m.version.slice(0, 40)) : null, m.kind === 'added' ? h('span.tag', 'added by you') : m.kind === 'launcher' ? h('span.tag', 'comes with the launcher') : m.kind === 'changed' ? h('span.tag', 'not the pack version') : null),
+      h('div.sub.clip', { title: m.desc || '' }, m.desc ? m.desc.replace(/§./g, '').split('\n')[0] : m.path.replace('mods/', '')),
+      m.update && m.kind !== 'added' ? h('div.sub', 'Newer version found (' + m.update.label + '), but ' + (m.kind === 'changed' ? 'NTNH was made with its own version.' : 'this is the one made to work with NTNH.')) : null),
+      h('div.act',
+        m.kind === 'changed' ? h('button.link', { disabled: busy(), onclick: tryit(() => api('mod/revert', { path: m.path })) }, 'Use pack version') : null,
+        m.kind === 'added' ? h('button.link', { onclick: tryit(async () => { await api('mod/remove', { path: m.path }); toast(m.name + ' removed.'); await loadMods(); draw(); }) }, 'Remove') : null,
+        !m.update ? null : m.kind === 'added' ? h('button.btn.small.main', { disabled: busy(), title: m.update.label, onclick: tryit(() => api('mod/update', { path: m.path })) }, 'Get newest')
+          : h('button.link', { disabled: busy(), onclick: tryit(async () => {
+            if (await dialog('Use a newer ' + m.name + '?', [h('p', 'NTNH was made and tested with the version you have. ' + m.update.label + ' could crash the game or break recipes, quests or worlds, and a server may not let you join with it.'), h('p.dim', 'Back up your worlds first. "Use pack version" puts the mod back, but cannot repair a world.')], [['Use it anyway', true], ['Keep the pack version', false, 'main']])) await api('mod/update', { path: m.path });
+          }) }, 'Use newer anyway'),
+        h('input.sw', { type: 'checkbox', role: 'switch', checked: m.on, 'aria-label': m.name, disabled: busy() || S.playing, onchange: e => setMod(m, e.target.checked) }))))),
+    mods && !list.length ? h('p.dim', modF === 'newer' && !checked ? 'Press Check for newer to look.' : modF === 'newer' ? 'Nothing newer right now.' : 'No mods here.') : null);
+};
+
+// ---- updating the pack ----
+async function loadReleases(force) {
+  try { rel = await api('releases' + (force ? '?force=1' : '')); relErr = ''; } catch (e) { relErr = e.message; }
+  frame();
+  if (S.testing && S.version && rel && rel.update && !S.playing && !S.engine && !busy() && !relErr) await update('');
+}
+const update = tryit(async tag => { await api('update', { tag }); });
+function notes(md) {
+  const out = []; let ul = null;
+  const line = s => s.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/<[^>]+>/g, '').split(/\*\*([^*]+)\*\*/).map((x, i) => i % 2 ? h('b', x.replace(/`/g, '')) : x.replace(/`/g, ''));
+  for (const l of (md || '').split(/\r?\n/)) {
+    let m;
+    if (m = l.match(/^(\s*)[*\-+] (.*)/)) { if (!ul) out.push(ul = h('ul')); ul.append(h('li', { style: 'margin-left:' + Math.min(4, m[1].replace(/ {2,4}/g, '\t').length) * 18 + 'px' }, line(m[2]))); continue; }
+    ul = null;
+    if (m = l.match(/^(#+)\s*(.*)/)) out.push(h(m[1].length < 3 ? 'h2' : 'h3', line(m[2])));
+    else if (l.trim()) out.push(h('p', line(l)));
+  }
+  return h('div.notes', out);
+}
+let openTag = '';
+pages.update = () => {
+  if (S.testing && !S.version) return pages.branches();
+  if (S.testing) return plate(rel && rel.update ? 'Newer test version found' : 'Test version', 'You have ' + S.version + '.', [h('button.btn.small', { disabled: busy() || S.playing, onclick: tryit(async () => { await loadReleases(true); draw(); if (relErr) throw new Error(relErr); if (!busy() && !rel.update) toast('This is the newest test version.'); }) }, 'Check again')],
+    relErr ? h('p.note', relErr) : null,
+    h('p', 'Changed on GitHub ' + ago(S.testAt) + '.'),
+    h('p.dim', 'Found a bug? Put the version in your report: ' + S.version + '.'));
+  const l = rel ? rel.list : [], up = rel && rel.update;
+  const u = l.find(x => x.tag === up);
+  const mine = (mods ? mods.mods : []).filter(m => m.kind === 'added' && m.on).length;
+  return plate(up ? upName() : rel ? 'NTNH is up to date' : 'Update', 'You have ' + S.version + '.', [
+    h('button.btn.small', { disabled: busy(), onclick: tryit(async () => { await loadReleases(true); draw(); if (relErr) throw new Error(relErr); }) }, 'Check again'),
+    up ? h('button.btn.main.big', { disabled: busy() || S.playing, onclick: () => update(up) }, 'Update everything') : null],
+    relErr ? h('p.note', relErr) : null,
+    h('div',
+      toggle('Keep my turned-off mods off', 'After an update they stay off, even if the update brings a new version of them.', S.settings.keepDisabled, v => setOpt('keepDisabled', v)),
+      toggle('Keep mods I added', !S.settings.dropAdded ? (mine ? 'You have ' + plural(mine, 'mod') + ' of your own. ' : '') + 'Mods that are not part of NTNH are never replaced or removed by an update.' : 'The next update switches them off. They are not deleted, so you can switch them on again in Mods.', !S.settings.dropAdded, async v => { await setOpt('dropAdded', !v); draw(); }),
+      toggle('Keep my config changes', 'Settings you changed are put back into the updated config files.', S.settings.keepConfig, v => setOpt('keepConfig', v)),
+      toggle('Show test versions', 'Pre-releases can break worlds.', S.settings.prereleases, async v => { await setOpt('prereleases', v); await loadReleases(); draw(); })),
+    h('p.dim', 'Updates come from the NTNH GitHub page and only download what changed. Worlds and screenshots are never touched.'),
+    S.undo ? h('div.row', h('div', h('div.name', S.undo.label), h('div.sub', 'Done ' + ago(S.undo.at) + '.')), h('button.btn', { disabled: busy() || S.playing, onclick: tryit(async () => { if (await dialog('Undo "' + S.undo.label + '"?', h('p', 'The pack files go back to how they were before. If you already played a world on the newer version, make a copy of it first: newer blocks can disappear from it.'), [['Cancel', false], ['Undo', true, 'main']])) await api('undo', {}); }) }, 'Undo')) : null,
+    u && u.notes ? h('div', h('h2', 'What is new'), notes(u.notes)) : null,
+    h('div', h('h2', { style: 'margin-bottom:8px' }, 'All versions'), l.filter(x => !x.pre || S.settings.prereleases || isMine(x)).map(x => h('div', h('div.row', h('div', h('div.name', x.beta ? x.name : x.version, isMine(x) ? h('span.tag', 'installed') : x.pre ? h('span.tag', 'test version') : null), x.beta ? h('div.sub', nextText) : null, h('div.sub', x.beta ? 'Changed ' + ago(x.at) + '.' : day(x.at))),
+      h('div.act', x.beta ? null : h('button.link', { 'aria-expanded': String(openTag === x.tag), onclick: () => { openTag = openTag === x.tag ? '' : x.tag; draw(); } }, openTag === x.tag ? 'Hide notes' : 'Notes'),
+        h('button.btn.small', { disabled: busy() || S.playing, onclick: tryit(async () => {
+          if (isMine(x) && !(x.beta && up === x.tag)) return api('repair', {});
+          if (x.beta) { if (isMine(x) || await dialog('Install the ' + x.name + '?', h('p', 'Worlds played on it can lose blocks and items if you go back to ' + S.version + '. Copy them first.'), [['Cancel', false], ['Install', true, 'main']])) update(x.tag); return; }
+          const older = new Date(x.at) < new Date((l.find(isMine) || { at: 0 }).at);
+          if (!older || await dialog('Go back to ' + x.version + '?', h('p', 'Worlds played on a newer version can lose blocks and items when opened in an older one. Copy them first.'), [['Cancel', false], ['Go back', true, 'main']])) update(x.tag);
+        }) }, isMine(x) ? x.beta && up === x.tag ? 'Update' : 'Repair files' : 'Install'))), openTag === x.tag ? h('div', { style: 'padding:4px 14px 14px' }, notes(x.notes)) : null))));
+};
+
+// ---- sharing ----
+const PARTS = [
+  ['mods', 'Mods', 'Which are on or off, versions you changed, mods you added', s => s.mods],
+  ['config', 'Mod config', 'Every setting you changed from the pack', s => s.config && s.config.length],
+  ['graphics', 'Graphics', 'Render distance, field of view, shader choice and all its settings', s => s.graphics],
+  ['memory', 'Memory', 'How much RAM the game gets', s => s.ram],
+  ['controls', 'Controls', 'Key binds and mouse', s => s.controls],
+  ['sound', 'Sound', 'Volume sliders', s => s.sound],
+  ['resourcePacks', 'Resource packs', 'Which ones are active', s => s.resourcePacks],
+  ['servers', 'Servers', 'Your server list, including addresses', s => s.servers && s.servers.length]];
+const PRE = { Everything: PARTS.map(p => p[0]), 'Mods and config': ['mods', 'config'], 'Game settings': ['graphics', 'memory', 'controls', 'sound', 'resourcePacks'] };
+let sh = { parts: Object.fromEntries(PRE.Everything.map(k => [k, true])), name: null, made: null, sig: '' };
+function partsList(s, box) {
+  const have = PARTS.filter(p => p[3](s) && !(S.testing && p[0] === 'mods'));
+  if (!box.parts) box.parts = Object.fromEntries(have.map(p => [p[0], true]));
+  return h('div.grid2', { style: 'margin:8px 0' }, have.map(p => toggle(p[1], summary(p[0], s) || p[2], box.parts[p[0]], v => box.parts[p[0]] = v)));
+}
+function summary(k, s) {
+  if (k === 'mods') { const m = s.mods, a = (m.added || []).length, c = Object.keys(m.changed || {}).length; return [plural((m.off || []).length, 'mod') + ' off', a && a + ' added', c && plural(c, 'other version')].filter(Boolean).join(', '); }
+  if (k === 'config') return plural(s.config.length, 'file') + ' with changes';
+  if (k === 'memory') return gb(s.ram);
+  if (k === 'servers') return s.servers.map(x => x.name).join(', ');
+  if (k === 'graphics' && s.graphics.shader) return 'Shader: ' + s.graphics.shader;
+}
+const readSetup = tryit(async (b, f) => f(await api('share/open', b, true)));
+function openers(f) {
+  return [h('button.btn', { onclick: () => filePick('.ntnh', x => readSetup(x, f)) }, 'Open setup file'),
+    h('button.btn', { onclick: async () => {
+      const t = h('textarea', { rows: 5, placeholder: 'NTNH1:', 'aria-label': 'Setup code' });
+      if (await dialog('Paste the setup code', t, [['Cancel', false], ['Open', true, 'main']]) && t.value.trim()) readSetup(t.value, f);
+    } }, 'Paste a code')];
+}
+async function offer(s) {
+  const box = {};
+  const body = [h('p', 'Made for NTNH ' + s.pack + ' ' + ago(s.made) + '.' + (s.pack !== S.version ? ' You have ' + S.version + ', so update first if you want an exact match.' : '')), h('p.dim', 'Choose what to use. You can undo it afterwards.' + (S.testing ? ' Its mods are left out, because you are on the testing version.' : '')), partsList(s, box)];
+  if (await dialog('Setup from ' + (s.name || 'a friend'), body, [['Cancel', false], ['Use this setup', true, 'main']])) await tryit(() => api('share/apply', { setup: s, parts: box.parts }))();
+}
+const make = tryit(async () => {
+  const sig = JSON.stringify([sh.parts, sh.name]);
+  if (sh.made && sh.sig === sig) return sh.made;
+  const m = await api('share/make', { name: sh.name == null ? S.player : sh.name, parts: sh.parts });
+  sh.made = m; sh.sig = sig; draw();
+  return m;
+});
+pages.share = () => {
+  const on = k => PRE[k].length === Object.values(sh.parts).filter(Boolean).length && PRE[k].every(x => sh.parts[x]);
+  const any = Object.values(sh.parts).some(Boolean), m = sh.made;
+  return plate('Share your setup', 'Share your copy of your game with your friend.', null,
+    h('div.pick', Object.keys(PRE).map(k => h('button', { 'aria-pressed': String(on(k)), onclick: () => { for (const p in sh.parts) sh.parts[p] = PRE[k].includes(p); sh.made = null; draw(); } }, k))),
+    h('div.grid2', PARTS.map(p => toggle(p[1], p[2], sh.parts[p[0]], v => { sh.parts[p[0]] = v; sh.made = null; draw(); }))),
+    h('label', { style: 'display:block' }, h('span.dim', 'Your name on it'), h('br'), h('input', { id: 'shn', type: 'text', maxlength: 40, value: sh.name == null ? S.player || '' : sh.name, oninput: e => { sh.name = e.target.value; sh.made = null; }, style: 'width:min(320px,100%)' })),
+    h('div.tools',
+      h('button.btn.main', { disabled: !any, onclick: async () => { const m = await make(); if (m) tryit(async () => { await api('share/save', { name: sh.name == null ? S.player : sh.name, code: m.code }); toast('Saved to Downloads. Send that file to your friend.'); })(); } }, 'Save setup file'),
+      h('button.btn', { disabled: !any, onclick: async () => { const m = await make(); if (!m) return; try { await navigator.clipboard.writeText(m.code); } catch { const t = h('textarea', { value: m.code }); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); } toast(m.code.length > 1900 ? 'Code copied. It is too long for one Discord message, so the file is easier.' : 'Code copied. Paste it to your friend.'); } }, 'Copy as code')),
+    m ? h('div',
+      m.private.length ? h('p.note', m.private.join(', ') + ' stays on this computer. It is a private build that may not be passed on, so it is always left out.') : null,
+      m.home.length ? h('p.note', m.home.join(', ') + (m.home.length === 1 ? ' only works' : ' only work') + ' on your own network. Friends elsewhere need your public address instead.') : null,
+      m.left.length ? h('div.note', h('p', 'No download page is known for these, so the setup only names them. Send the files yourself if you are allowed to:'), names(m.left)) : null,
+      m.hidden.length ? h('div.note', h('p', 'Left out because they may hold a password or key:'), names(m.hidden)) : null) : null,
+    h('div', h('h2', 'Use a setup from a friend'), h('div.tools', { style: 'margin-top:10px' }, openers(offer))));
+};
+
+// ---- testing mode ----
+let testing = null;
+async function switched() { S = await api('state'); rel = places = mods = null; relErr = ''; frame(); draw(); await refresh(); if (page !== 'home') await loadPlaces(); if (S.testing || S.settings.checkUpdates) await loadReleases(); draw(); }
+const testWarn = () => dialog('Turn on testing mode?', [h('p', 'Test versions run in a second copy of NTNH. It reuses the files you already have and downloads only what is different.'), h('p', 'They can crash or damage a world. That is why your regular worlds stay out of it, but you can copy one over in Worlds and servers.')], [['Cancel', false], ['Turn it on', true, 'main']]);
+const setTesting = tryit(async on => {
+  try {
+    const had = testing && testing.have;
+    if (on && !had && !await testWarn()) return;
+    await api('testing', { on });
+    if (on && !had) page = 'branches';
+    await switched(); toast(on ? had ? 'Testing mode is on.' : 'Testing mode is on. Pick what you want to test.' : 'Back to your regular game.');
+  } finally { draw(); }
+});
+let branches = null, brErr = '', brOpen = '';
+async function loadBranches(force) { try { branches = await api('testing/branches' + (force ? '?force=1' : '')); brErr = ''; } catch (e) { brErr = e.message; } }
+const testName = () => { const b = (branches || []).find(x => x.ref === S.testRef); return b ? b.name : S.testName || S.testRef.replace(/^[^/]*\//, ''); };
+const nextText = 'Everything being added for the next release. It changes often and can have bugs.';
+const upName = () => { const u = rel.list.find(x => x.tag === rel.update); return u && u.beta ? 'A newer ' + u.name + ' is out' : 'NTNH ' + rel.update + ' is out'; };
+const isMine = x => x.beta ? S.beta : x.tag === S.version;
+const useBranch = tryit(async b => {
+  if (!S.testing) { if (!(testing && testing.have) && !await testWarn()) return; await api('testing', { on: true }); await switched(); }
+  await api('testing/use', { ref: b.ref });
+});
+pages.branches = () => plate('Testing settings', S.version ? null : 'Pick what you want to test.', h('button.btn.small', { disabled: busy(), onclick: tryit(async () => { await loadBranches(true); draw(); if (brErr) throw new Error(brErr); }) }, 'Check again'),
+  brErr ? h('p.note', brErr) : null,
+  !branches && !brErr ? h('p.dim', 'Looking on GitHub') : null,
+  h('div', (branches || []).map(b => {
+    const open = brOpen === b.ref, mine = S.version && S.testRef === b.ref;
+    return h('div.branch', h('button.row', { 'aria-expanded': String(open), onclick: () => { brOpen = open ? '' : b.ref; draw(); } }, h('div.name', b.ref, mine ? h('span.tag', 'in use') : null), h('div.sub', b.name)),
+      open ? h('div.more', b.next ? h('p', nextText) : b.desc ? h('p.desc', b.desc) : h('p.dim', 'No description yet.'), h('p.dim', 'Changed ' + ago(b.at) + '.'),
+        h('button.btn.main', { disabled: mine || busy() || S.playing || S.engine, onclick: () => useBranch(b) }, mine ? 'In use' : 'Use')) : null);
+  })));
+
+// ---- settings ----
+let others = null, bring = { worlds: true, mods: true, settings: true, packs: true }, credits = false;
+pages.settings = () => {
+  const s = S.settings, max = Math.max(4096, Math.min(16384, Math.floor(S.totalRam * .75 / 512) * 512));
+  const out = h('b.num', gb(s.ram));
+  const tip = r => r < 4096 ? 'Low for this pack. Expect stutter.' : r > S.totalRam * .6 ? 'This leaves little for Windows.' : 'Good for this pack.';
+  const hint = h('p.dim', tip(s.ram));
+  return plate('Settings', null, null,
+    h('div', h('h2', 'Memory for the game'), h('div', { style: 'display:flex;gap:16px;align-items:center;margin-top:6px' }, h('input', { type: 'range', min: 2048, max, step: 512, value: Math.min(s.ram, max), 'aria-label': 'Memory', oninput: e => { out.textContent = gb(+e.target.value); hint.textContent = tip(+e.target.value); }, onchange: e => setOpt('ram', +e.target.value) }), out), hint),
+    toggle('Modern Java (LWJGL3ify)', 'Runs the game on Java 21, which is usually smoother. Turn it off if the game does not start.', s.modern !== false, setModern, busy() || S.playing),
+    h('div', h('h2', { style: 'margin-bottom:6px' }, 'When the game starts'), h('div.pick', [['minimize', 'Minimize launcher'], ['stay', 'Leave it open'], ['close', 'Close it']].map(([k, t]) => h('button', { 'aria-pressed': String(s.onLaunch === k), onclick: async () => { await setOpt('onLaunch', k); draw(); } }, t)))),
+    h('div', h('h2', { style: 'margin-bottom:6px' }, 'Background picture changes every'), h('div.pick', [10, 20, 30, 60].map(n => h('button', { 'aria-pressed': String(s.slideSeconds === n), onclick: async () => { await setOpt('slideSeconds', n); slideAgain(); draw(); } }, n + ' seconds')))),
+    toggle('Slow camera movement', 'The background drifts gently, like NTNH\'s own menu.', !s.still, async v => { await setOpt('still', !v); const el = $('#bg').firstElementChild; el.getAnimations().forEach(x => x.cancel()); drift(el); }),
+    toggle('Look for updates when the launcher opens', null, s.checkUpdates, v => setOpt('checkUpdates', v)),
+    S.testing ? null : h('div', h('h2', 'Bring over an NTNH you already have'), h('p.dim', { style: 'margin:4px 0 10px' }, 'Copies from CurseForge, Prism or Modrinth.'),
+      others === null ? h('div.tools', h('button.btn', { onclick: tryit(async () => { others = undefined; draw(); try { others = await api('others'); } catch (e) { others = null; draw(); throw e; } draw(); }) }, 'Find it')) : others === undefined ? h('p.dim', 'Looking') : [
+        h('div.grid2', { style: 'margin-bottom:8px' }, [['worlds', 'Worlds and maps'], ['mods', 'My mods', 'What is on or off, and extra mods'], ['settings', 'Settings', 'Graphics, shader settings, keys, config, server list'], ['packs', 'Shader and resource packs']].map(([k, t, d]) => toggle(t, d, bring[k], v => bring[k] = v))),
+        others.length ? others.map(o => h('div.row', h('div', h('div.name', o.name), h('div.sub', (o.version ? 'NTNH ' + o.version + ', ' : '') + plural(o.worlds, 'world') + ' (' + bytes(o.bytes) + ')'), h('div.sub', o.path)), h('button.btn.main', { disabled: busy(), onclick: tryit(() => api('bring', { path: o.path, parts: bring })) }, 'Bring over'))) : h('p.dim', 'None found in the usual places.'),
+        h('form.tools', { onsubmit: e => { e.preventDefault(); tryit(async () => { others = others.concat(await api('others?path=' + encodeURIComponent($('#op').value))); draw(); })(); } }, h('input', { id: 'op', type: 'text', placeholder: 'Or paste its folder path', 'aria-label': 'Folder path', style: 'flex:1' }), h('button.btn', 'Look there'))]),
+    S.testing ? null : h('div', h('h2', { style: 'margin-bottom:8px' }, 'Mod config'), h('button.btn', { onclick: () => { cMod = cHits = cRec = null; cQ = ''; cOnly = false; go('config'); } }, 'Change mod config settings')),
+    h('div', h('h2', { style: 'margin-bottom:8px' }, 'Folders'), h('div.tools', [['game', 'Game'], ['mods', 'Mods'], ['shaderpacks', 'Shaders'], ['resourcepacks', 'Resource packs'], ['screenshots', 'Screenshots'], ['crash-reports', 'Crash reports'], ['log', 'Launcher log']].map(([k, t]) => h('button.btn.small', { onclick: () => open(k) }, t)))),
+    h('div', h('h2', 'Java arguments'), h('p.dim', { style: 'margin:4px 0 6px' }, 'Leave this empty unless you know what you are adding.'), h('input', { id: 'ja', type: 'text', value: s.extraJavaArgs, 'aria-label': 'Java arguments', style: 'width:100%', onchange: e => setOpt('extraJavaArgs', e.target.value) })),
+    h('div', h('h2', { style: 'margin-bottom:8px' }, 'Testing'),
+      toggle('Testing mode', S.testing ? S.version ? 'You are on test version ' + S.version + '.' : 'Nothing picked yet.' : 'Play test versions in a separate copy, with its own worlds.', !!S.testing, setTesting, busy() || S.playing || S.engine),
+      testing && testing.have && !S.testing ? h('div.tools', { style: 'margin-top:8px' }, h('button.link', { disabled: busy() || S.playing || S.engine, onclick: tryit(async () => { if (await dialog('Delete the testing copy?', h('p', (testing.count ? 'This also deletes the ' + plural(testing.count, 'world') + ' in it. ' : '') + 'Your regular game is not touched. You can set up a new testing copy at any time.'), [['Cancel', false, 'main'], ['Delete it', true]])) await api('testing/delete', {}); }) }, 'Delete the testing copy')) : null),
+    h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/UsBBgpJsqw') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com') }, 'NTNH website'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
+    h('p.dim', 'NTNH Launcher ' + S.launcher + ', a fan-made launcher. Nuclear Tech: New Horizons and its artwork are by Bufka2011 and the NTNH team. ' + S.engineName + ' (GPL-3.0) runs underneath and handles sign-in. LWJGL3ify is by eigenraven and the GTNH team. Not made or endorsed by Mojang or Microsoft.'));
+};
+
+// ---- mod config ----
+const configRefresh = async () => { if (cRec) { const e = rEdit; const x = await api('conf/recipes?path=' + encodeURIComponent(cRec.path)).catch(() => null); if (x) { rTake(x); rEdit = e; } else cRec = null; } await loadConf(); if (cMod) await cLoad(cMod.id).catch(() => { cMod = null; }); if (cHits) cFind(); };
+let conf = null, cMod = null, cQ = '', cOnly = false, cHits = null, cT = 0, cFold = {};
+async function loadConf() { if (S.installed) conf = await api('conf'); }
+const cLoad = async id => { cMod = await api('conf/mod?id=' + encodeURIComponent(id)); };
+const cTop = () => { const s = $('#page .scroll'); if (s) s.scrollTop = 0; };
+const cGo = tryit(async id => { cQ = ''; cOnly = false; cHits = null; cRec = null; cT++; if (id) { await cLoad(id); cFold = {}; } else cMod = null; draw(); cTop(); });
+const cFind = tryit(async () => {
+  const q = cQ.trim(), n = ++cT;
+  if (!q && !cOnly) { cHits = null; return draw(); }
+  const r = await api('conf/search?q=' + encodeURIComponent(q) + (cMod ? '&mod=' + encodeURIComponent(cMod.id) : ''));
+  if (n !== cT) return; // a newer search is on its way
+  if (cOnly && q) r.hits = r.hits.filter(x => x.pack != null);
+  cHits = r; draw();
+});
+let cWait;
+const cType = v => { cQ = v; clearTimeout(cWait); cWait = setTimeout(cFind, 250); };
+// Swaps one row in place, so typing and scrolling elsewhere are left alone.
+async function cSet(p, it, value, row) {
+  try {
+    const n = await api('conf/set', { path: p, key: it.key, value });
+    delete it.pack; Object.assign(it, n);
+    loadConf().catch(() => {});
+  } catch (e) { toast(e.message, true); }
+  row.replaceWith(cRow(p, it));
+}
+function cRow(p, it) {
+  const shut = busy() || S.playing, id = { 'aria-label': it.name, disabled: shut };
+  let row;
+  const set = v => { if (v !== it.value) cSet(p, it, v, row); };
+  const enter = e => { if (e.key === 'Enter') e.target.blur(); };
+  const range = it.min && it.max ? it.min + ' to ' + it.max : it.min ? it.min + ' or more' : it.max ? it.max + ' or less' : '';
+  const box = it.type === 'bool' ? h('input.sw.tf', { type: 'checkbox', role: 'switch', checked: it.value === 'true', ...id, onchange: e => set(String(e.target.checked)) })
+    : it.options ? h('select', { ...id, onchange: e => set(e.target.value) }, it.options.map(o => h('option', { value: o, selected: o === it.value }, o)))
+    : it.type === 'list' ? h('textarea', { ...id, value: it.value, rows: Math.min(8, Math.max(2, it.value.split('\n').length)), placeholder: 'One per line', onchange: e => set(e.target.value) })
+    : h('input', { type: 'text', ...id, inputmode: it.type === 'int' || it.type === 'num' ? 'decimal' : null, value: it.value, onchange: e => set(e.target.value), onkeydown: enter });
+  const was = it.pack == null ? null : it.type === 'bool' ? (it.pack === 'true' ? 'True' : 'False') : it.type === 'list' ? 'a different list' : it.pack === '' ? 'empty' : it.pack.length > 60 ? it.pack.slice(0, 60) + '...' : it.pack;
+  return row = h('div.row.conf' + (it.type === 'list' || it.type === 'text' && !it.options && it.value.length > 24 || it.type === 'nums' ? '.long' : ''), h('div', { title: it.raw },
+    h('div.name', it.name),
+    it.note || range ? h('div.sub', it.note, range ? (it.note ? ' ' : '') + '(' + range + ')' : '') : null,
+    was != null ? h('div.sub', h('span.tag', { style: 'margin:0' }, 'Changed'), ', the pack has ' + was + '. ', h('button.link', { disabled: shut, onclick: () => cSet(p, it, null, row) }, 'Use pack value')) : null),
+    h('div.act', box));
+}
+const shutNow = () => busy() || S.playing;
+const textWord = () => shutNow() ? 'View as text' : 'Edit as text';
+const cText = tryit(async (path, typed) => {
+  const f = await api('conf/file?path=' + encodeURIComponent(path)), t = h('textarea.code', { rows: 20, spellcheck: false, 'aria-label': 'File text', value: typed ?? f.text, readonly: shutNow() });
+  setTimeout(() => { t.focus(); t.setSelectionRange(0, 0); t.scrollTop = 0; });
+  if (shutNow()) return dialog(f.name, [h('p.dim', S.playing ? 'You can look, but not change it while Minecraft is running.' : 'You can look, but not change it while the launcher is busy.'), t], [['Close', false, 'main']]);
+  if (!await dialog(f.name, [h('p.dim', 'The whole file, for anything the page does not cover.'), t], [['Cancel', false], ['Save', true, 'main']]) || t.value === f.text) return;
+  try { await api('conf/text', { path, text: t.value }); } catch (e) { toast(e.message, true); return cText(path, t.value); }
+  toast('Saved.'); refresh();
+});
+const cReset = tryit(async f => {
+  if (!await dialog('Put this file back?', h('p', f.title + ' goes back to how NTNH ships it. Every change in it is lost.'), [['Cancel', false], ['Put it back', true, 'main']])) return;
+  await api('conf/text', { path: f.path }); toast('Back to the pack version.'); refresh();
+});
+const cBack = tryit(async f => {
+  if (!await dialog('Back to the original?', h('p', 'The game goes back to HBM\'s own ' + f.title + ' list, and your changes to it are undone. Your file is kept in the launcher\'s "removed" folder.'), [['Cancel', false], ['Use the original', true, 'main']])) return;
+  await api('conf/switch', { path: f.path, on: false }); if (cRec) await rOpen(f.path); refresh();
+});
+const isRec = f => /^config\/hbmRecipes\//.test(f.path);
+const cBy = (l, f) => { const m = new Map(); for (const x of l) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return [...m.values()]; };
+const cShow = f => h('button.link', { onclick: () => open('file', f.path), title: 'Opens the folder with this file selected' }, 'Show in folder');
+const cTools = f => h('div.act', cShow(f), h('button.link', { onclick: () => cText(f.path) }, textWord()),
+  f.changed && f.pack ? h('button.link', { disabled: busy() || S.playing, onclick: () => cReset(f) }, 'Reset') : null);
+function cSec(key, title, sub, rows, many) {
+  const on = cFold[key] ?? !many, box = h('div.folded', { hidden: !on });
+  let full = false;
+  const fill = () => { if (!full) { full = true; box.append(...rows()); } };
+  if (on) fill();
+  const b = h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { const o = box.hidden; if (o) fill(); box.hidden = !o; cFold[key] = o; b.setAttribute('aria-expanded', String(o)); } }, h('div', h('div.name', title), sub ? h('div.sub', sub) : null));
+  return [b, box];
+}
+function cMods() {
+  const g = cMod, real = g.files.filter(f => !f.example), ex = g.files.filter(f => f.example || f.twin), out = [];
+  const many = real.reduce((n, f) => n + f.items.length, 0) > 30;
+  const own = real.filter(f => !f.twin && !isRec(f)), jump = [...own.map(f => f.title), ex.length ? 'Recipes' : null].filter(Boolean);
+  if (many && jump.length > 2) out.push(h('div.jump', h('span.dim', 'Jump to'), jump.map(t => h('button.link', { onclick: () => [...document.querySelectorAll('.cfile h2')].find(x => x.textContent === t).scrollIntoView() }, t))));
+  for (const f of own) {
+    out.push(h('div.cfile', h('div', h('h2', f.title), h('div.sub', f.hint ? f.hint + '. ' : '', f.title === f.name ? null : h('span', 'File: ' + f.name))), cTools(f)));
+    if (!f.items.length) { out.push(h('p.dim', 'A list without simple settings. Change it with Edit as text or in the folder.')); continue; }
+    const secs = cBy(f.items, it => it.section || '');
+    if (/hbmMachines/.test(f.path)) secs.sort((a, b) => a[0].section.localeCompare(b[0].section));
+    for (const s of secs) {
+      const n = s.filter(it => it.pack != null).length;
+      out.push(...cSec(f.path + s[0].section, [s[0].section || (secs.length > 1 ? 'General' : 'Settings'), n && f.changed ? h('span.tag', n + ' changed') : null], [plural(s.length, 'setting'), s[0].about ? '. ' + s[0].about : ''].join(''), () => s.map(it => cRow(f.path, it)), many));
+    }
+  }
+  if (ex.length) {
+    const names = new Map(); // a changed file and HBM's example are one row
+    for (const f of ex) { const k = f.path.replace('/_hbm', '/hbm'); if (!names.has(k) || f.twin) names.set(k, f); }
+    const l = [...names.values()].sort((a, b) => a.title.localeCompare(b.title));
+    const mine = f => f.twin || f.changed ? h('span.tag', 'Changed by you') : null;
+    const recs = [...l, ...real.filter(f => !f.twin)].filter(isRec).filter(f => f.recipes).sort((a, b) => a.title.localeCompare(b.title)), oth = l.filter(f => !isRec(f));
+    out.push(h('div.cfile', h('div', h('h2', 'Recipes'), h('div.sub', 'What goes into each machine and what comes out. Pick a machine to see or change its recipes.'))),
+      h('div.recgrid', recs.map(f => h('button.row.pickrow', { onclick: () => rOpen(f.path) }, h('div', h('div.name', f.title, mine(f)), h('div.sub', plural(f.recipes, 'recipe')))))),
+      oth.length ? [h('div.cfile', h('div', h('h2', 'Protection and effects'), h('div.sub', 'Long lists without a page of their own yet. Edit as text makes a changed list for you.'))),
+        oth.map(f => h('div.row', h('div', h('div.name', f.title, mine(f))), h('div.act', cShow(f), h('button.link', { onclick: () => cText(f.path) }, textWord()), f.twin ? h('button.link', { disabled: shutNow(), onclick: () => cBack(f) }, 'Undo my changes') : null)))] : null);
+  }
+  return out.flat(3);
+}
+pages.config = () => {
+  if (cRec) return rPage();
+  const locked = S.playing ? 'Minecraft is running, so settings are locked. Close it to change them.' : null;
+  const find = h('div.tools', h('input', { id: 'cq', type: 'search', placeholder: cMod ? 'Search in ' + cMod.name : 'Find any setting, such as radiation or meteor', 'aria-label': 'Find a setting', value: cQ, style: 'flex:1 1 220px', oninput: e => cType(e.target.value) }),
+    h('div.pick', [[false, 'All'], [true, 'Changed']].map(([k, t]) => h('button', { 'aria-pressed': String(cOnly === k), onclick: () => { cOnly = k; cFind(); draw(); } }, t))));
+  const tools = [h('button.btn.small', { onclick: () => cMod ? open('file', cMod.files[0].path) : open('config') }, 'Open config folder'),
+    cMod ? h('button.btn.small', { onclick: () => cGo('') }, 'All mods') : h('button.btn.small', { onclick: () => go('settings') }, 'Back')];
+  const server = cMod && cMod.files.some(f => /^config\/hbm/.test(f.path)) ? h('p.note', 'On a server, the server has its own copy of these. World rules such as radiation or explosions only follow yours in singleplayer.') : null;
+  if (cHits) {
+    const n = cHits.hits.length, secs = cBy(cHits.hits, x => x.path + '|' + (x.section || ''));
+    const files = cMod && !cOnly ? cMod.files.filter(f => !f.items.length && !(f.example && cMod.files.some(x => x.twin && x.path === f.path.replace('/_hbm', '/hbm'))) && (!isRec(f) || f.recipes) && cQ.toLowerCase().split(/\s+/).every(w => f.title.toLowerCase().includes(w))) : [];
+    return plate(cMod ? cMod.name : 'Mod config', locked ? locked : cOnly && !cQ.trim() ? 'Every setting that differs from the pack.' : cHits.more ? n + ' closest matches. Add a word to narrow it down.' : plural(n, 'setting') + ' found.', tools, find,
+      files.length ? h('div', h('div.cfile', h('h2', 'Recipes and lists')), files.map(f => isRec(f) ? h('button.row.pickrow', { onclick: () => rOpen(f.path) }, h('div', h('div.name', f.title), h('div.sub', plural(f.recipes || 0, 'recipe')))) : h('div.row', h('div', h('div.name', f.title), h('div.sub', f.name)), h('div.act', cShow(f), h('button.link', { onclick: () => cText(f.path) }, textWord()))))) : null,
+      secs.map(s => h('div', h('div.cfile', h('div', h('h2', s[0].section || s[0].file), h('div.sub', [...new Set([cMod ? null : s[0].mod, s[0].section ? s[0].file : null])].filter(Boolean).join(', '), s[0].about ? h('div', s[0].about) : null))), s.map(x => cRow(x.path, x)))),
+      n || files.length ? null : h('p.dim', cOnly ? 'Nothing here differs from the pack.' : cMod ? 'Nothing in ' + cMod.name + ' matches that.' : 'No setting matches that.'));
+  }
+  if (cMod) return plate(cMod.name, locked || 'Changes count from the next time you start the game.', tools, find, server, h('div', cMods()));
+  return plate('Mod config', locked ? locked : conf ? 'Pick a mod to see its settings.' : 'Reading the config files', tools, find,
+    h('div', (conf || []).map((x, i, l) => [x.other && !l[i - 1].other ? h('h3', { style: 'margin:16px 0 6px' }, 'Not matched to an installed mod') : null, h('button.row.pickrow', { onclick: () => cGo(x.id) }, h('div', h('div.name', x.name, x.changed ? h('span.tag', x.changed + ' changed') : null), h('div.sub', (x.count ? plural(x.count, 'setting') : 'Text only') + (x.files.length > 1 ? ' in ' + x.files.length + ' files' : ''))))])));
+};
+window.addEventListener('focus', () => { if (page === 'config' && !cRec && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$('dialog[open]')) refresh(); }); // files may have been edited outside
+
+// ---- HBM recipes ----
+let pressing = false;
+addEventListener('pointerdown', () => pressing = true, true); for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => pressing = false, true); addEventListener('blur', () => pressing = false);
+let cRec = null, rQ = '', rMax = 60, rEdit = null, rUndo = [], rDraft = null;
+const rOpen = tryit(async p => { const r = await api('conf/recipes?path=' + encodeURIComponent(p)); if (!cRec || cRec.title !== r.title) { rQ = ''; rUndo = []; } rMax = 60; rEdit = rDraft = null; rTake(r); draw(); cTop(); });
+const rTake = r => { cRec = r; r.changed = new Set(r.changed); r.rows = r.recipes.map((x, i) => rRow(x, i)); r.gone = r.gone.map(g => ({ ...g, row: rRow(g.recipe, 0) })); rTell([...r.rows, ...r.gone.map(g => g.row)].filter(x => !x.none)); };
+const isN = v => typeof v === 'string' && v[0] === '\u0001', num = v => isN(v) ? v.slice(1) : '', mk = v => '\u0001' + v;
+const TAGS = { item: 'i', nbt: 'i', dict: 'o', dictframe: 'o' };
+// A stack in one of HBM's spellings: ["item",id,n,kind] ["dict",name,n] [id,n,kind,chance] ["WATER",mB,pressure] ["Steel",units]
+function rStack(v) {
+  if (!Array.isArray(v) || typeof v[0] !== 'string' || isN(v[0])) return null;
+  const t = TAGS[v[0]];
+  if (t) return typeof v[1] === 'string' && !isN(v[1]) ? { v, k: t, at: 1, n: 2, m: t === 'i' ? 3 : 0 } : null;
+  if (v[0] === 'single' || v[0] === 'multi') return null;
+  if (v[0].includes(':')) { const c = v.length > 1 && isN(v.at(-1)) && v.at(-1).includes('.') ? v.length - 1 : 0; return { v, k: 'i', at: 0, n: c === 1 ? 0 : 1, m: c === 2 ? 0 : 2, c }; }
+  if (v.length > 1 && !isN(v[1])) return null;
+  return { v, k: v[0] === v[0].toUpperCase() ? 'f' : 'm', at: 0, n: 1, m: 0 };
+}
+const rMeta = s => s.m && isN(s.v[s.m]) && s.m !== s.c ? num(s.v[s.m]) : '0';
+const rAmt = s => s.n && isN(s.v[s.n]) && s.n !== s.c ? num(s.v[s.n]) : s.k === 'f' ? '' : '1';
+const nameOf = (k, id, meta) => cRec.names[k + '\t' + id + (k === 'i' ? '\t' + meta : '')] || id;
+const rName = s => nameOf(s.k, s.v[s.at], rMeta(s));
+const pct = c => +(c * 100).toFixed(2) + '%';
+function rSay(s, chance) {
+  const n = rAmt(s), c = chance ?? (s.c ? num(s.v[s.c]) : '');
+  return (s.k === 'f' ? (n ? (+n).toLocaleString('en-US') + ' mB ' : '') : s.k === 'm' ? n + ' units ' : n !== '1' ? n + ' ' : '') + rName(s) + (c && +c < 1 ? ' (' + pct(+c) + ')' : '');
+}
+const OUTFLUID = /ArcFurnace|Combination/;
+const rSide = k => /^(output(?!Temp|Flux)|byproduct|solid$|solidOutput|fluidOutput)/.test(k) || k === 'fluid' && OUTFLUID.test(cRec.path) ? 'out' : 'in';
+const RHIDE = /^(name|icon|named|nameWrapper|autoSwitchGroup|r|g|b|overlay|recipeKey|set|recipes)$/;
+const RWORD = {
+  duration: ['Time', v => 'ticks, ' + +(v / 20).toFixed(2) + ' s'], power: ['Power use', () => 'HE per tick'], consumption: ['Power use', () => 'HE per tick'], consumptionPerTick: ['Power use', () => 'HE per tick'],
+  frequency: ['Time between pours', v => 'ticks, ' + +(v / 20).toFixed(2) + ' s'], ignitionTemp: ['Heat needed to start', () => 'TU'], outputTemp: ['Heat made', () => 'TU'], outputFlux: ['Neutron flux made'], flux: ['Neutron flux needed'], momentum: ['Momentum needed'],
+  tierLower: ['Lowest anvil tier'], tierUpper: ['Highest anvil tier', v => +v < 0 ? 'no limit' : ''], productivity: ['Bonus output', v => pct(+v)], steam: ['Steam use', () => 'mB per tick'], fusionOnly: ['Fusion reactor only'], hidden: ['Hidden in the recipe book'], stamp: ['Stamp'],
+  blueprintpool: ['Blueprint group'], extra: ['Condition'], outputAmount: ['Amount made', () => 'mB'], antimatter: ['Antimatter made', () => 'mB'], heat: ['Heat needed', () => 'TU'], pollutionType: ['Pollution'], pollutionAmount: ['Pollution amount'], radiationAmount: ['Radiation'],
+};
+// Lists everything a recipe takes and makes. alt marks "one of these".
+function rParts(o) {
+  const res = { in: [], out: [], set: [] };
+  const add = (k, v, box, at, list) => {
+    const side = rSide(k), s = rStack(v);
+    if (s) return res[side].push({ s, k, box, at, list });
+    if (!Array.isArray(v)) return;
+    if (v[0] === 'single') { const t = rStack(v[1]); if (t) res[side].push({ s: t, k, box, at, list, wrap: v }); return; }
+    if (v[0] === 'multi') { v.slice(1).forEach((x, i) => { const t = rStack(x[0]); if (t) res[side].push({ s: t, k, box: v, at: i + 1, list: v.length > 2 ? v : null, alt: x, first: i === 0 }); }); return; }
+    v.forEach((x, i) => { if (Array.isArray(x)) add(k, x, v, i, v); });
+  };
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'recipes' || RHIDE.test(k)) continue;
+    if (Array.isArray(v)) add(k, v, o, k, null);
+    else if (typeof v === 'string' && !isN(v) && /^[A-Z0-9_]+$/.test(v) && /^(input|outputType)/.test(k)) res[rSide(k)].push({ s: { v: [v], k: 'f', at: 0, n: 0, m: 0, bare: true }, k, box: o, at: k });
+    else res.set.push([k, v]);
+  }
+  return res;
+}
+// What a recipe is called: what it makes, or what goes in when a machine takes one thing apart.
+function rTitle(x, own, l) {
+  const end = s => /(production|plasma|recipe)$/i.test(s) ? s : s + ' recipe';
+  if (own) return end(own);
+  const p = rParts(x), real = p.out.filter(o => o.s.v[0] !== 'NONE' && (!o.alt || o.first)), outs = [...new Set(real.map(o => rName(o.s)))];
+  if (outs.length !== 1) {
+    const items = p.in.filter(o => o.s.k === 'i' || o.s.k === 'o'), names = [...new Set(items.map(o => rName(o.s)))], main = names.length === 1 ? items[0] : p.in.find(o => o.k === 'input');
+    if (main) return end(rName(main.s));
+  }
+  return end(outs[0] || (p.in[0] ? rName(p.in[0].s) : 'Unnamed'));
+}
+const rSubs = x => Array.isArray(x.recipes) ? x.recipes : [x];
+function rRow(x, i) {
+  const has = (p, side) => { const l = new Map(); for (const q of p[side]) { if (q.s.v[0] === 'NONE') continue; const c = q.alt ? null : q.wrap && isN(q.wrap[2]) ? num(q.wrap[2]) : undefined; const key = q.s.k + rName(q.s) + c + (q.s.c ? num(q.s.v[q.s.c]) : ''); const old = l.get(key); if (old && !q.alt) old.n += +rAmt(q.s) || 0; else l.set(key + (q.alt ? l.size : ''), { q, c, n: +rAmt(q.s) || 0, one: old }); }
+    const alts = [...l.values()].filter(y => y.q.alt), rest = [...l.values()].filter(y => !y.q.alt).map(y => { const s = y.q.s; if (!s.n || !y.n) return rSay(s, y.c); const v = [...s.v]; v[s.n] = mk(String(y.n)); return rSay({ ...s, v }, y.c); });
+    const sum = alts.reduce((n, y) => n + (+num(y.q.alt[2]) || 1), 0);
+    if (alts.length) rest.push((alts.length > 1 ? 'one of: ' : '') + alts.map(y => rSay(y.q.s) + (alts.length > 1 ? ' (' + pct((+num(y.q.alt[2]) || 1) / sum) + ')' : '')).join(', '));
+    return rest.join(' + '); };
+  const subs = rSubs(x), outer = subs[0] === x ? null : rParts(x), l = subs.map(y => { const p = rParts(y); return { in: has(p, 'in'), out: outer && outer.out.length ? (num(y.outputAmount) ? (+num(y.outputAmount)).toLocaleString('en-US') + ' mB ' : '') + rName(outer.out[0].s) : has(p, 'out') }; });
+  const own = typeof x.name === 'string' && cRec.names['r\t' + x.name] || (x.recipeKey ? titleWord(x.recipeKey) : '');
+  const raw = JSON.stringify(x), title = rTitle(x, own, l);
+  return { i, x, title, from: l[0].in, low: (title + ' ' + own + ' ' + l.map(y => y.in + ' ' + y.out).join(' ') + ' ' + raw).toLowerCase(), last: raw.includes('bedrock_ore'), none: !Object.keys(x).length };
+}
+const titleWord = s => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+const rSend = tryit(async (i, was, now, keep) => {
+  const r = await api('conf/recipe', { path: cRec.path, i, was, now });
+  if (keep) rUndo.push([i, was, now, rRow(was || now, 0).title]);
+  rEdit = rDraft = null; rTake(r); draw(); return true;
+});
+const rBack = async () => {
+  if (rDraft && rDraft.steps.length) { rDraft.x = rDraft.steps.pop(); return draw(); }
+  const u = rUndo.pop(); if (!u) return;
+  if (!await rSend(u[0], u[2], u[1])) return rUndo.push(u);
+  toast(!u[2] ? 'Restored: ' + u[3] + '.' : !u[1] ? 'Undone: ' + u[3] + ' is deleted again.' : 'Undone: ' + u[3] + ' is back to how it was.'); draw();
+};
+document.addEventListener('keydown', e => { if (e.key === 'z' && (e.ctrlKey || e.metaKey) && page === 'config' && cRec && !shutNow() && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); rBack(); } });
+// Recipes of the same name get what sets them apart: another ingredient, another result, or other amounts.
+function rTell(rows) {
+  const same = new Map(); for (const r of rows) same.has(r.title) ? same.get(r.title).push(r) : same.set(r.title, [r]);
+  for (const l of same.values()) {
+    if (l.length < 2) continue;
+    const facts = r => { const p = rSubs(r.x).map(rParts), side = k => p.flatMap(y => y[k]).filter(o => o.s.v[0] !== 'NONE'), t = p[0].set.filter(([k]) => /^(duration|power|consumption)$/.test(k)).map(([k, v]) => k === 'duration' ? +(num(v) / 20).toFixed(2) + ' s' : (+num(v)).toLocaleString('en-US') + ' HE per tick');
+      return [side('in').map(o => rName(o.s)), side('out').map(o => rName(o.s)), side('in').map(o => rSay(o.s)), side('out').map(o => rSay(o.s)), t]; };
+    const all = l.map(facts); let first = null;
+    for (let k = 0; k < 5; k++) {
+      const n = new Map(); for (const f of all) for (const t of new Set(f[k])) n.set(t, (n.get(t) || 0) + 1);
+      const tags = all.map(f => { const own = [...new Set(f[k])].filter(t => n.get(t) < l.length).sort((a, b) => n.get(a) - n.get(b)); return own.length ? n.get(own[0]) === 1 ? own[0] : own.slice(0, 2).join(' + ') : ''; });
+      if (new Set(tags).size === l.length) { first = tags; break; }
+    }
+    l.forEach((r, i) => { if (first) r.tell = first[i]; else r.long = true; });
+  }
+}
+function rForm(row) {
+  if (!rDraft || rDraft.i !== row.i) rDraft = { i: row.i, x: structuredClone(row.x), steps: [] };
+  const was = row.x, x = rDraft.x, dead = shutNow(), box = h('div.recform');
+  let before = structuredClone(x); // every change can be taken back one by one
+  const again = () => { const d = rDraft; d.steps.push(before); before = structuredClone(x); const show = () => { if (rDraft === d) draw(); }; if (pressing) addEventListener('pointerup', () => setTimeout(show), { once: true }); else show(); }; // never redraw under a click
+  const numBox = (v, set, label, w) => h('input', { type: 'text', inputmode: 'decimal', value: num(v), 'aria-label': label, disabled: dead, style: 'width:' + (w || 84) + 'px', onchange: e => {
+    const t = e.target.value.trim().replace(/,/g, ''), whole = !num(v).includes('.');
+    if (!(whole ? /^-?\d{1,18}$/ : /^-?\d{1,15}(\.\d{1,15})?$/).test(t)) { toast(whole ? 'Type a whole number.' : 'Type a number, such as 0.5.', true); e.target.value = num(v); return; }
+    set(mk(whole || t.includes('.') ? t : t + '.0')); again(); } });
+  const line = p => {
+    const { s } = p, v = s.v, n = rAmt(s);
+    const setN = m => { if (+num(m) < 1 && s.k !== 'f') { toast('That has to be 1 or more.', true); return; } if (s.c === 1) { v.splice(1, 0, m); } else v[s.n || 1] = m; };
+    const total = p.alt ? p.box.slice(1).reduce((a, y) => a + +num(y[2]), 0) : 0, chance = p.alt && p.list ? null : s.c ? [v[s.c], z => v[s.c] = z] : p.wrap && isN(p.wrap[2]) ? [p.wrap[2], z => p.wrap[2] = z] : null;
+    return h('div.recline', p.alt && p.list ? h('span.dim.or', p.first ? 'One of' : 'or') : null, s.bare ? null : numBox(mk(n || '0'), setN, 'Amount'), h('span.dim.unit', s.bare ? '100 mB' : s.k === 'f' ? 'mB' : s.k === 'm' ? 'units' : 'x'),
+      h('span.what', { title: v[s.at] }, rName(s)), s.k === 'o' ? h('span.dim', 'or the same from other mods') : s.k === 'm' && +n ? h('span.dim', +(n / 72).toFixed(2) + ' ingots') : null,
+      s.k === 'f' && isN(v[2]) && +num(v[2]) ? h('span.dim', num(v[2]) + ' PU pressure') : null,
+      chance ? [numBox(chance[0], chance[1], 'Chance', 64), h('span.dim', pct(+num(chance[0])) + ' chance')] : null, p.alt && p.list ? [numBox(p.alt[2], z => p.alt[2] = z, 'Weight', 64), h('span.dim', pct(+num(p.alt[2]) / total) + ' chance')] : null,
+      p.list && !p.list.includes(null) && p.list.length > (p.alt ? 2 : 1) && !dead ? h('button.link', { onclick: () => { p.list.splice(p.list.indexOf(p.alt || p.wrap || v), 1); again(); } }, 'Remove') : null);
+  };
+  const part = (y, outer) => {
+    const p = rParts(y);
+    const set = ([k, v]) => { const w = RWORD[k] || [titleWord(k)]; return h('div.recline', h('span.lab', w[0]), v === true || v === false ? h('input.sw.tf', { type: 'checkbox', role: 'switch', checked: v, 'aria-label': w[0], disabled: dead, onchange: e => { y[k] = e.target.checked; again(); } })
+      : isN(v) ? [numBox(v, z => y[k] = z, w[0], 110), w[1] ? h('span.dim', w[1](num(v))) : null] : h('span', String(v).includes('.') ? v : titleWord(String(v).toLowerCase().replace(/_/g, ' ')))); };
+    return h('div.recpart', p.in.length || !outer ? h('div', h('h3', 'Goes in'), p.in.map(line)) : null, p.out.length || !outer ? h('div', h('h3', 'Comes out'), p.out.map(line)) : null, p.set.length ? h('div', h('h3', 'Details'), p.set.map(set)) : null);
+  };
+  const body = () => { const subs = rSubs(x), nested = subs[0] !== x; return [nested ? part(x, true) : null, ...subs.map(y => part(y)),
+    dead ? h('p.dim', S.playing ? 'Close Minecraft to change this recipe.' : 'The launcher is busy. Wait a moment to change this recipe.')
+      : h('div.tools', h('button.btn.small.main', { onclick: async () => { if (JSON.stringify(x) === JSON.stringify(was)) { rEdit = rDraft = null; return draw(); } if (await rSend(row.i, was, x, true)) { toast('Saved. It counts from the next time you start the game.'); draw(); } } }, 'Save'), h('button.btn.small', { onclick: () => { rEdit = rDraft = null; draw(); } }, 'Cancel'),
+        cRec.was[row.i] ? h('button.link', { onclick: async () => { if (await rSend(row.i, was, cRec.was[row.i], true)) { toast('Back to HBM\'s version.'); draw(); } } }, 'Use HBM\'s version') : null,
+        h('button.link', { style: 'margin-left:auto', onclick: async () => { if (await rSend(row.i, was, null, true)) { toast('Deleted: ' + row.title + '. Press Undo to bring it back.'); draw(); } } }, 'Delete this recipe'))].filter(Boolean); };
+  box.append(...body());
+  return box;
+}
+function rPage() {
+  const words = rQ.toLowerCase().split(/\s+/).filter(Boolean), dead = shutNow();
+  const l = cRec.rows.filter(r => !r.none && words.every(w => r.low.includes(w))).sort((a, b) => a.last - b.last || a.i - b.i), n = cRec.rows.filter(r => !r.none).length;
+  const f = { path: cRec.path, title: cRec.title };
+  const list = h('div', l.slice(0, rMax).map(r => { const on = rEdit === r.i;
+    return h('div', h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { rEdit = on ? null : r.i; rDraft = null; draw(); } }, h('div', h('div.name', r.title, r.tell ? h('span.tell', ' (' + r.tell + ')') : null, cRec.changed.has(r.i) ? h('span.tag', 'Changed') : null),
+      r.long && r.from ? h('div.sub', 'from ' + r.from) : null)), on ? rForm(r) : null); }));
+  const gone = cRec.gone.map(g => [g, g.row]).filter(([, r]) => words.every(w => r.low.includes(w)));
+  const back = h('button.btn.small', { id: 'rundo', disabled: dead || !(rUndo.length || rDraft && rDraft.steps.length), title: 'Takes back your last change (Ctrl+Z)', onclick: rBack }, 'Undo');
+  return plate(cRec.title, S.playing ? 'Minecraft is running, so you can look but not change anything.' : plural(n, 'recipe') + '. Click one to change it.', [back, h('button.btn.small', { onclick: () => { cRec = rDraft = null; refresh(); } }, 'Back')],
+    h('div.tools', h('input', { id: 'rq', type: 'search', placeholder: 'Find by item, such as thorium', 'aria-label': 'Find a recipe', value: rQ, style: 'flex:1 1 220px', oninput: e => { rQ = e.target.value; rMax = 60; rEdit = rDraft = null; draw(); } })),
+    cRec.back ? h('div.note.recnote', h('span', 'You changed this list, so the game uses yours. Recipes that a later NTNH update adds to this machine will be missing until you go back.'), h('button.link', { disabled: dead, onclick: () => cBack(f) }, 'Undo all my changes')) : null,
+    list, l.length > rMax ? h('button.btn', { onclick: () => { rMax += 200; draw(); } }, 'Show more (' + (l.length - rMax) + ' left)') : null, l.length || gone.length ? null : h('p.dim', 'No recipe here uses that.'),
+    gone.length ? h('div', h('div.cfile', h('div', h('h2', 'Deleted by you'), h('div.sub', 'These stay here until you restore them.'))), gone.map(([g, r]) => h('div.row', h('div', h('div.name', r.title, r.tell ? h('span.tell', ' (' + r.tell + ')') : null), r.long && r.from ? h('div.sub', 'from ' + r.from) : null),
+      h('div.act', h('button.link', { disabled: dead, onclick: async () => { if (await rSend(g.at, null, g.recipe, true)) { toast('Restored: ' + r.title + '.'); draw(); } } }, 'Restore'))))) : null,
+    h('div.tools', h('span.dim', 'Prefer the file?'), cShow(f), h('button.link', { onclick: () => cText(cRec.path) }, textWord())));
+}
+
+// ---- backgrounds ----
+let order = [], at = 0, slideT;
+// The slow camera of NTNH's own menu, from its menu mod: the picture grows by sqrt(1 + 0.02t)
+// and tilts a sixth of a degree a second. In the game every fifth picture holds still; here it pans.
+let move = Math.floor(Math.random() * 5);
+function drift(el) {
+  if (S.settings && S.settings.still) return;
+  const v = move++ % 5, secs = ((S.settings || {}).slideSeconds || 20) + 2 * FADE / 1000, steps = 24, frames = [];
+  const side = v % 2 ? 1 : -1, rad = Math.PI / 180;
+  for (let i = 0; i <= steps; i++) {
+    const t = secs * i / steps;
+    if (v === 4) { frames.push({ transform: `translateX(${(-3 + 6 * i / steps).toFixed(3)}%) scale(1.08)` }); continue; }
+    const deg = t / 6, grow = Math.sqrt(1 + .02 * (v > 1 ? secs - t : t)) + (v > 1 ? .2 : 0);
+    // never let a tilted corner show, also not in a very wide window
+    const cover = Math.cos(deg * rad) + 2.4 * Math.sin(deg * rad) + .002;
+    frames.push({ transform: `rotate(${(side * deg).toFixed(4)}deg) scale(${Math.max(grow, cover).toFixed(5)})` });
+  }
+  el.animate(frames, { duration: secs * 1000, fill: 'forwards' });
+}
+const FADE = 2600;
+// The new picture fades in on top while the old one stays put, so the screen never dips dark.
+let fading = false;
+async function slide(first) {
+  if (!order.length || fading) return;
+  fading = true;
+  const u = 'bg/' + encodeURIComponent(order[at++ % order.length]);
+  try {
+    const im = new Image();
+    im.src = u;
+    await im.decode(); // ready to draw before the fade starts, or the first frames stutter
+    const box = $('#bg'), old = box.firstElementChild, next = box.lastElementChild;
+    next.style.backgroundImage = 'url("' + u + '")';
+    drift(next);
+    if (!first) {
+      const f = next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE, easing: 'ease-in-out', fill: 'forwards' });
+      await f.finished;
+      next.style.opacity = 1;
+      f.cancel();
+    }
+    next.style.opacity = 1;
+    old.style.opacity = 0;
+    old.getAnimations().forEach(x => x.cancel());
+    box.append(old); // the old layer goes on top, invisible, ready for the next picture
+  } catch { /* skip a picture that does not load */ }
+  fading = false;
+}
+function slideAgain() { clearInterval(slideT); slideT = setInterval(() => document.hidden || slide(), ((S.settings || {}).slideSeconds || 20) * 1000); }
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  if (/\.ntnh$/i.test(f.name)) readSetup(f, s => { if (S.installed) offer(s); else { inst.setup = s; inst.parts = null; draw(); } });
+  else if (/\.jar$/i.test(f.name) && S.installed) S.testing ? toast('You cannot change the status of your mods when on a testing version.', true) : addFile(f);
+});
+document.addEventListener('contextmenu', e => { if (!/INPUT|TEXTAREA/.test(e.target.tagName)) e.preventDefault(); });
+
+(async () => {
+  try {
+    [boot, S] = await Promise.all([api('boot'), api('state')]);
+  } catch (e) { return toast(e.message, true); }
+  if (S.task && S.task.finished) seenTask = S.task.id;
+  if (boot.setup && !S.installed) inst.setup = boot.setup;
+  order = boot.backgrounds.sort(() => Math.random() - .5);
+  slide(true); slideAgain();
+  frame(); draw(); job();
+  setTimeout(poll, 400);
+  if (S.installed) {
+    await tryit(loadPlaces)(); draw();
+    if (S.settings.checkUpdates) { await loadReleases(); draw(); }
+    if (boot.setup) offer(boot.setup);
+  }
+})();

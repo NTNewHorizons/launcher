@@ -1,0 +1,18 @@
+NTNH LAUNCHER 1.9.2
+
+1. Take "NTNH Launcher.exe" out of this zip and open it.
+2. Windows may say "Windows protected your PC", because the file is not signed.
+   Press More info, then Run anyway.
+3. Pick a drive and press Install.
+4. Press Play and sign in with the Microsoft account that owns Minecraft: Java Edition.
+
+If a friend gave you a .ntnh setup file, put it next to the launcher before opening it.
+
+CREDITS
+Nuclear Tech: New Horizons and its artwork: Bufka2011 and the NTNH team, CC BY-NC-SA 4.0,
+  https://github.com/NTNewHorizons/NTNH (backgrounds: ignis_70494, toast3113, bocan)
+Prism Launcher (downloaded separately, unmodified): GPL-3.0, https://prismlauncher.org
+Eclipse Temurin Java (downloaded separately): GPL-2.0 with Classpath Exception
+Fonts: Jersey 15 and Barlow, SIL Open Font License 1.1
+go-webview2 and go-winloader: MIT and ISC. Microsoft WebView2 loader: BSD.
+Not made or endorsed by Mojang or Microsoft.

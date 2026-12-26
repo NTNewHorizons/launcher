@@ -1,0 +1,122 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// confAPI adds the calls behind the mod config page.
+func confAPI(a *App, m map[string]apiFunc, idle func() error) {
+	confFree := func(p string) error {
+		if err := idle(); err != nil {
+			return err
+		}
+		if !confPath(p) {
+			return errors.New("That is not a config file.")
+		}
+		if gameRunning(a.root) {
+			return errors.New("Close Minecraft first. It can overwrite its config files while it runs.")
+		}
+		return nil
+	}
+	m["conf"] = func(r *http.Request, in func(any) error) (any, error) { return a.confGroups(), nil }
+	m["conf/search"] = func(r *http.Request, in func(any) error) (any, error) {
+		hits, more := a.confSearch(r.URL.Query().Get("q"), r.URL.Query().Get("mod"))
+		return map[string]any{"hits": hits, "more": more}, nil
+	}
+	m["conf/mod"] = func(r *http.Request, in func(any) error) (any, error) {
+		type full struct {
+			*confFile
+			Items []confItem `json:"items"`
+		}
+		for _, g := range a.confGroups() {
+			if g.ID == r.URL.Query().Get("id") {
+				l := []full{}
+				for _, f := range g.Files {
+					l = append(l, full{f, append([]confItem{}, f.items...)})
+				}
+				return map[string]any{"id": g.ID, "name": g.Name, "files": l}, nil
+			}
+		}
+		return nil, errors.New("That mod has no settings any more.")
+	}
+	m["conf/recipes"] = func(r *http.Request, in func(any) error) (any, error) {
+		return a.recipes(r.URL.Query().Get("path"))
+	}
+	m["conf/recipe"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Path     string
+			I        int
+			Was, Now json.RawMessage
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(q.Path); err != nil {
+			return nil, err
+		}
+		if err := a.recipeSet(q.Path, q.I, q.Was, q.Now); err != nil {
+			return nil, err
+		}
+		return a.recipes(q.Path)
+	}
+	m["conf/switch"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Path string
+			On   bool
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(q.Path); err != nil {
+			return nil, err
+		}
+		return nil, a.confSwitch(q.Path, q.On)
+	}
+	m["conf/file"] = func(r *http.Request, in func(any) error) (any, error) {
+		p := r.URL.Query().Get("path")
+		if !confPath(p) {
+			return nil, errors.New("That is not a config file.")
+		}
+		f, b, err := a.confRead(p)
+		if err != nil {
+			return nil, err
+		}
+		items := f.items
+		if items == nil {
+			items = []confItem{}
+		}
+		return map[string]any{"path": p, "name": f.Name, "changed": f.Changed, "items": items, "text": strings.ReplaceAll(string(b), "\r\n", "\n"), "pack": exists(a.pristinePath(p))}, nil
+	}
+	m["conf/set"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Path, Key string
+			Value     *string
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(q.Path); err != nil {
+			return nil, err
+		}
+		return a.confSet(q.Path, q.Key, q.Value)
+	}
+	m["conf/text"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Path string
+			Text *string
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(q.Path); err != nil {
+			return nil, err
+		}
+		if q.Text == nil {
+			return nil, a.confReset(q.Path)
+		}
+		return nil, a.confText(q.Path, *q.Text)
+	}
+}

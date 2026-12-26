@@ -1,0 +1,20 @@
+//go:build !windows || faketest
+
+package main
+
+import (
+	"os"
+	"strings"
+)
+
+// Test builds can send every request to a local server. Never part of the released build.
+func init() {
+	if p := os.Getenv("NTNH_FAKE"); p != "" {
+		rewriteURL = func(u string) string {
+			if strings.HasPrefix(u, "https://github.com/NTNewHorizons/") && !strings.Contains(u, "-Native.zip") { // no stand-in for these
+				return u
+			}
+			return p + strings.TrimPrefix(u, "https:/")
+		}
+	}
+}
