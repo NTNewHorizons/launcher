@@ -12,7 +12,7 @@ func init() {
 	testPort, testToken, testUI = os.Getenv("NTNH_PORT"), os.Getenv("NTNH_TOKEN"), os.Getenv("NTNH_UI")
 	if p := os.Getenv("NTNH_FAKE"); p != "" {
 		rewriteURL = func(u string) string {
-			if strings.HasPrefix(u, "https://github.com/NTNewHorizons/") && !strings.Contains(u, "-Native.zip") { // no stand-in for these
+			if strings.HasPrefix(u, "https://github.com/NTNewHorizons/") && !strings.Contains(u, "/releases/download/") { // no stand-in for these
 				return u
 			}
 			return p + strings.TrimPrefix(u, "https:/")

@@ -50,6 +50,47 @@ let S = {}, boot = {}, page = 'home', rel = null, relErr = '', seenTask = 0, was
 let mods = null, modQ = '', modF = 'all', found = null, places = null;
 const busy = () => S.task && !S.task.finished;
 
+// ---- the launcher itself ----
+let fresh = null, freshBig = false, newsUntil = 0, newsOpen = false;
+async function checkSelf() {
+  try { fresh = (await api('self/check')).new; } catch { return; } // offline, or GitHub is busy: ask again next time
+  freshBig = !!fresh && S.installed && page === 'home';
+  offerSelf();
+}
+const getSelf = tryit(async () => {
+  if (fresh.self) { await api('self/update', {}); freshBig = false; } else { await open('url', fresh.url); toast('It downloads in your browser. Close this launcher before you open the new one.'); }
+  offerSelf();
+});
+// The parts of a release text that tell what is different, without the download links.
+function freshNews(md) {
+  const l = []; let skip = false;
+  for (const x of (md || '').split(/\r?\n/)) {
+    const t = x.match(/^(?:#+\s*|\*\*)([^*]+)/);
+    if (t) skip = /download|how to|blocks it/i.test(t[1]);
+    else if (!skip && /^\s*[-*+] /.test(x)) l.push(x.trim());
+  }
+  return l;
+}
+// It sits in the middle and is hard to miss, but it blocks nothing: opening a page or Not now turns it into a button.
+function offerSelf() {
+  const box = $('#new'), b = $('#upself'), off = busy() || S.playing || S.engine, why = S.playing || S.engine ? 'Close Minecraft first.' : 'Wait until the launcher is done.';
+  const show = !!fresh && freshBig && page === 'home' && S.installed;
+  b.hidden = !fresh || show;
+  if (fresh) { b.textContent = 'Get NTNH Launcher ' + fresh.version; b.disabled = off; b.onclick = getSelf; b.title = off ? why : ''; }
+  box.hidden = !show;
+  if (!show) return box.replaceChildren();
+  const l = freshNews(fresh.notes), some = l.slice(0, 4);
+  box.replaceChildren(h('div.plate', h('div.in',
+    h('h1', 'NTNH Launcher ' + fresh.version + ' is out'),
+    h('p.dim', 'You have ' + S.launcher + '.'),
+    some.length ? h('div.what', notes(some.join('\n')), l.length > 4 ? h('p.dim', 'And ' + (l.length - 4) + ' more.') : null) : null,
+    h('button.btn.main.big', { disabled: off, onclick: getSelf }, 'Download new launcher'),
+    off ? h('p.dim', why) : null,
+    h('button.link', { onclick: () => { freshBig = false; offerSelf(); } }, 'Not now'))));
+}
+const newsOf = () => (boot.news || '').split(/^## /m).slice(1).map(x => { const [v, ...l] = x.split('\n'); return [v.trim(), l.join('\n')]; });
+const allNews = () => dialog("What's new in the launcher", newsOf().map(([v, l]) => h('div', h('h3', v), notes(l))), [['Close', 0, 'main']]);
+
 // ---- dialogs ----
 function dialog(title, body, buttons) {
   const d = $('#dlg');
@@ -101,7 +142,8 @@ async function finished(t) {
   } else if (t.kind === 'update' || t.kind === 'repair') {
     api('boot').then(b => { order = b.backgrounds.sort(() => Math.random() - .5); }).catch(() => {}); // a new pack brings new pictures
     await dialog(t.kind === 'update' ? 'You are on ' + (S.testing ? 'test version ' : 'NTNH ') + r.report.version : 'Check finished', reportBody(r.report), [['Done', 1, 'main']]);
-  } else if (t.kind === 'undo') toast('The last change was undone.');
+  } else if (t.kind === 'self') toast('Opening NTNH Launcher ' + r.version + '.');
+  else if (t.kind === 'undo') toast('The last change was undone.');
   else if (t.kind === 'accounts') { if (r.ok) toast(r.name ? 'Signed in as ' + r.name + '. Press Play when you are ready.' : 'Signed in.'); else if (r.ok === false) toast('Not signed in. You can do it later, when you press Play.', true); }
   else if (t.kind === 'play') { if (r.note) toast(r.note, true); else if (r.report) toast('Now on test version ' + r.report.version + '.'); }
   else if (t.kind === 'testuse') { page = 'home'; await switched(); toast('You are now testing ' + r.name + '.'); }
@@ -223,6 +265,7 @@ function job() {
 }
 function frame() {
   const m = $('#menu');
+  offerSelf();
   $('#ver').textContent = 'Launcher version ' + S.launcher + (S.testing ? ', testing mode' : '');
   $('#who').hidden = !S.installed;
   m.hidden = !S.installed;
@@ -253,6 +296,7 @@ const endGame = tryit(async () => { if (await dialog('Close Minecraft?', h('p', 
 const play = tryit(async j => { if (S.testing && !S.version) return page === 'branches' || go('branches'); await api('play', { join: j }); });
 async function go(p) {
   page = page === p ? 'home' : p;
+  freshBig = false;
   frame(); draw();
   $('#page').focus({ preventScroll: true });
   await tryit(refresh)();
@@ -312,6 +356,8 @@ pages.home = () => {
   const l = S.last, w = places && places.worlds[0];
   const c = l || (w ? { kind: 'world', id: w.id, name: w.name, at: w.last } : null);
   const up = !S.testing && rel && rel.update;
+  if (Date.now() < newsUntil && newsOf().length) return h('section.plate', { id: 'home' }, h('div.in.news', h('h2', "What's new in " + S.launcher), notes(newsOf()[0][1]),
+    h('div.tools', h('button.btn.main', { onclick: () => { newsUntil = 0; draw(); } }, 'Got it'), h('button.link', { onclick: allNews }, 'Older versions'))));
   if (!c && !up) return null;
   return h('section.plate', { id: 'home' }, h('div.in', up
     ? [h('div', h('h2', upName()), h('p.dim', 'You have ' + S.version + '.')), h('button.btn.main', { disabled: busy(), onclick: () => update(up) }, 'Update')]
@@ -610,6 +656,8 @@ pages.settings = () => {
     h('div', h('h2', { style: 'margin-bottom:8px' }, 'Testing'),
       toggle('Testing mode', S.testing ? S.version ? 'You are on test version ' + S.version + '.' : 'Nothing picked yet.' : 'Play test versions in a separate copy, with its own worlds.', !!S.testing, setTesting, busy() || S.playing || S.engine),
       testing && testing.have && !S.testing ? h('div.tools', { style: 'margin-top:8px' }, h('button.link', { disabled: busy() || S.playing || S.engine, onclick: tryit(async () => { if (await dialog('Delete the testing copy?', h('p', (testing.count ? 'This also deletes the ' + plural(testing.count, 'world') + ' in it. ' : '') + 'Your regular game is not touched. You can set up a new testing copy at any time.'), [['Cancel', false, 'main'], ['Delete it', true]])) await api('testing/delete', {}); }) }, 'Delete the testing copy')) : null),
+    newsOf().length ? h('div', h('button.row.fold', { 'aria-expanded': String(newsOpen), onclick: () => { newsOpen = !newsOpen; draw(); } }, h('div.name', "What's new in the launcher " + S.launcher)),
+      newsOpen ? h('div.folded', { style: 'padding:8px 14px' }, notes(newsOf()[0][1]), newsOf().length > 1 ? h('button.link', { onclick: allNews }, 'Older versions') : null) : null) : null,
     h('div', h('h2', 'Help'), h('div.tools', { style: 'margin-top:8px' }, h('button.btn.small', { onclick: () => open('url', 'https://discord.gg/wtNVzeE5QB') }, 'NTNH Discord'), h('button.btn.small', { onclick: () => open('url', 'https://ntnewhorizons.com/') }, 'NTNH website'), h('button.btn.small', { onclick: () => open('url', 'https://github.com/NTNewHorizons/NTNH/issues') }, 'Report a pack bug'))),
     h('p.dim', 'NTNH Launcher ' + S.launcher + ', a fan-made launcher. Nuclear Tech: New Horizons and its artwork are by Bufka2011 and the NTNH team. ' + S.engineName + ' (GPL-3.0) runs underneath and handles sign-in. LWJGL3ify is by eigenraven and the GTNH team. Not made or endorsed by Mojang or Microsoft. ', h('button.link', { onclick: tryit(async () => { const l = await api('licenses'); await dialog('Licenses', h('p', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, l.text), [['Close', 0, 'main']]); }) }, 'Licenses')));
 };
@@ -962,8 +1010,10 @@ document.addEventListener('contextmenu', e => { if (!/INPUT|TEXTAREA/.test(e.tar
   if (boot.setup && !S.installed) inst.setup = boot.setup;
   order = boot.backgrounds.sort(() => Math.random() - .5);
   slide(true); slideAgain();
+  if (boot.isNew) { newsUntil = Date.now() + 15 * 60000; setTimeout(() => page === 'home' && draw(), 15 * 60000 + 500); }
   frame(); draw(); job();
   setTimeout(poll, 400);
+  if (S.settings.checkUpdates) checkSelf();
   if (S.installed) {
     await tryit(loadPlaces)(); draw();
     if (S.settings.checkUpdates) { await loadReleases(); draw(); }

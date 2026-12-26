@@ -155,3 +155,14 @@ button.row.way{padding:18px 20px;margin-bottom:8px}button.row.way .name{font-siz
 #menu .on{font-size:18px;min-height:32px;padding:6px 12px;background:var(--edge);color:#fff3df;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .branch{margin-bottom:6px}.branch>.row{margin:0;padding:13px 16px}.branch .row .sub{text-align:right;font-size:15px;overflow-wrap:anywhere}
 .branch .more{padding:12px 16px 16px;background:var(--row);border-left:4px solid var(--orange);display:grid;gap:10px;justify-items:start}.branch .more p{margin:0}.branch .desc{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* a newer launcher: in the middle of the window, without covering the menu or blocking anything */
+#new{position:fixed;z-index:4;top:50%;left:max(50%,628px);transform:translate(-50%,-50%);width:min(480px,calc(100vw - 408px))}
+#new .plate{box-shadow:0 0 0 4px #2a2116}
+#new .in{padding:20px 24px 14px;display:grid;justify-items:center;gap:8px;text-align:center}
+#new .what{justify-self:stretch;background:var(--row);padding:10px 16px;margin:6px 0;text-align:left;max-height:34vh;overflow:auto}
+#new .notes ul{margin:0}
+#new .big{margin-top:6px;white-space:normal}
+#upself{margin:8px 9px 0;white-space:normal}
+#home .news{display:block}#home .news .notes{margin:6px 0 10px;max-height:38vh;overflow:auto}
+@media(max-width:1020px),(max-height:660px){#new{left:max(50%,540px);width:min(480px,calc(100vw - 318px))}#upself{margin:6px 0 0}}
