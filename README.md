@@ -95,7 +95,7 @@ new on every start.
 - `third_party`: each library has its own license file
 - Downloaded while running, not included: Prism Launcher (GPL-3.0), Eclipse Temurin (GPL-2.0 with Classpath Exception), LWJGL3ify (see its page)
 
-The launcher's own code has no license yet.
+The launcher's own code is under the MIT License, in `LICENSE`. That does not cover the artwork above.
 
 ## Privacy
 
