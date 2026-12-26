@@ -462,6 +462,14 @@ pages.update = () => {
   const l = rel ? rel.list : [], up = rel && rel.update;
   const u = l.find(x => x.tag === up);
   const mine = (mods ? mods.mods : []).filter(m => m.kind === 'added' && m.on).length;
+  const versions = (title, list) => !list.length ? null : h('div', h('h2', { style: 'margin-bottom:8px' }, title), list.map(x => h('div', h('div.row', h('div', h('div.name', x.beta ? x.name : x.version, isMine(x) ? h('span.tag', 'installed') : x.pre ? h('span.tag', 'test version') : null), x.beta ? h('div.sub', nextText) : null, h('div.sub', x.beta ? 'Changed ' + ago(x.at) + '.' : day(x.at))),
+      h('div.act', x.beta ? null : h('button.link', { 'aria-expanded': String(openTag === x.tag), onclick: () => { openTag = openTag === x.tag ? '' : x.tag; draw(); } }, openTag === x.tag ? 'Hide notes' : 'Notes'),
+        h('button.btn.small', { disabled: busy() || S.playing, onclick: tryit(async () => {
+          if (isMine(x) && !(x.beta && up === x.tag)) return api('repair', {});
+          if (x.beta) { if (isMine(x) || await dialog('Install the ' + x.name + '?', h('p', 'Worlds played on it can lose blocks and items if you go back to ' + S.version + '. Copy them first.'), [['Cancel', false], ['Install', true, 'main']])) update(x.tag); return; }
+          const older = new Date(x.at) < new Date((l.find(isMine) || { at: 0 }).at);
+          if (!older || await dialog('Go back to ' + x.version + '?', h('p', 'Worlds played on a newer version can lose blocks and items when opened in an older one. Copy them first.'), [['Cancel', false], ['Go back', true, 'main']])) update(x.tag);
+        }) }, isMine(x) ? x.beta && up === x.tag ? 'Update' : 'Repair files' : 'Install'))), openTag === x.tag ? h('div', { style: 'padding:4px 14px 14px' }, notes(x.notes)) : null)));
   return plate(up ? upName() : rel ? 'NTNH is up to date' : 'Update', 'You have ' + S.version + '.', [
     h('button.btn.small', { disabled: busy(), onclick: tryit(async () => { await loadReleases(true); draw(); if (relErr) throw new Error(relErr); }) }, 'Check again'),
     up ? h('button.btn.main.big', { disabled: busy() || S.playing, onclick: () => update(up) }, 'Update everything') : null],
@@ -474,14 +482,8 @@ pages.update = () => {
     h('p.dim', 'Updates come from the NTNH GitHub page and only download what changed. Worlds and screenshots are never touched.'),
     S.undo ? h('div.row', h('div', h('div.name', S.undo.label), h('div.sub', 'Done ' + ago(S.undo.at) + '.')), h('button.btn', { disabled: busy() || S.playing, onclick: tryit(async () => { if (await dialog('Undo "' + S.undo.label + '"?', h('p', 'The pack files go back to how they were before. If you already played a world on the newer version, make a copy of it first: newer blocks can disappear from it.'), [['Cancel', false], ['Undo', true, 'main']])) await api('undo', {}); }) }, 'Undo')) : null,
     u && u.notes ? h('div', h('h2', 'What is new'), notes(u.notes)) : null,
-    h('div', h('h2', { style: 'margin-bottom:8px' }, 'All versions'), l.filter(x => !x.pre || S.settings.prereleases || isMine(x)).map(x => h('div', h('div.row', h('div', h('div.name', x.beta ? x.name : x.version, isMine(x) ? h('span.tag', 'installed') : x.pre ? h('span.tag', 'test version') : null), x.beta ? h('div.sub', nextText) : null, h('div.sub', x.beta ? 'Changed ' + ago(x.at) + '.' : day(x.at))),
-      h('div.act', x.beta ? null : h('button.link', { 'aria-expanded': String(openTag === x.tag), onclick: () => { openTag = openTag === x.tag ? '' : x.tag; draw(); } }, openTag === x.tag ? 'Hide notes' : 'Notes'),
-        h('button.btn.small', { disabled: busy() || S.playing, onclick: tryit(async () => {
-          if (isMine(x) && !(x.beta && up === x.tag)) return api('repair', {});
-          if (x.beta) { if (isMine(x) || await dialog('Install the ' + x.name + '?', h('p', 'Worlds played on it can lose blocks and items if you go back to ' + S.version + '. Copy them first.'), [['Cancel', false], ['Install', true, 'main']])) update(x.tag); return; }
-          const older = new Date(x.at) < new Date((l.find(isMine) || { at: 0 }).at);
-          if (!older || await dialog('Go back to ' + x.version + '?', h('p', 'Worlds played on a newer version can lose blocks and items when opened in an older one. Copy them first.'), [['Cancel', false], ['Go back', true, 'main']])) update(x.tag);
-        }) }, isMine(x) ? x.beta && up === x.tag ? 'Update' : 'Repair files' : 'Install'))), openTag === x.tag ? h('div', { style: 'padding:4px 14px 14px' }, notes(x.notes)) : null))));
+    versions('All versions', l.filter(x => !x.beta && (!x.pre || S.settings.prereleases || isMine(x)))),
+    versions('Beta versions', l.filter(x => x.beta && (S.settings.prereleases || isMine(x)))));
 };
 
 // ---- sharing ----
