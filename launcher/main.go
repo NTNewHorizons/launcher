@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-//go:embed ui assets/art assets/bg assets/licenses.txt
+//go:embed ui assets/art assets/bg assets/licenses.txt assets/news.md
 var embedded embed.FS
 
 var (
@@ -55,6 +55,7 @@ func main() {
 	os.MkdirAll(home, 0o755)
 	logPath = filepath.Join(home, "launcher.log")
 	logf("NTNH Launcher %s", launcherVersion)
+	waitForOld()
 	a := &App{}
 	var p pointer
 	readJSON(filepath.Join(home, "where.json"), &p)
@@ -72,6 +73,7 @@ func main() {
 	if p.Root == "" {
 		a.st.Settings = defaultSettings()
 	}
+	a.noteVersion()
 	l, err := net.Listen("tcp", "127.0.0.1:"+testPort)
 	if err != nil {
 		fatal(err.Error())
@@ -290,7 +292,11 @@ func (a *App) routes(m map[string]apiFunc) {
 		return out, nil
 	}
 	m["boot"] = func(r *http.Request, in func(any) error) (any, error) {
-		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives(), "linux": runtime.GOOS != "windows", "mac": runtime.GOOS == "darwin"}
+		out := map[string]any{"backgrounds": a.backgrounds(), "drives": drives(), "linux": runtime.GOOS != "windows", "mac": runtime.GOOS == "darwin", "isNew": a.isNew}
+		if b, err := embedded.ReadFile("assets/news.md"); err == nil {
+			out["news"] = string(b)
+		}
+		go a.windowShown()
 		if pendingFile != "" {
 			if b, err := os.ReadFile(pendingFile); err == nil && len(b) < 256<<20 {
 				if s, err := openSetup(b); err == nil {
@@ -300,6 +306,16 @@ func (a *App) routes(m map[string]apiFunc) {
 			pendingFile = ""
 		}
 		return out, nil
+	}
+	m["self/check"] = func(r *http.Request, in func(any) error) (any, error) {
+		n, err := a.newLauncher(r.Context())
+		return map[string]any{"new": n}, err
+	}
+	m["self/update"] = func(r *http.Request, in func(any) error) (any, error) {
+		if root := a.now().root; root != "" && gameRunning(root) {
+			return nil, errors.New("Close Minecraft first, then update the launcher.")
+		}
+		return nil, a.start("self", "Updating the launcher", a.updateSelf)
 	}
 	m["releases"] = func(r *http.Request, in func(any) error) (any, error) {
 		cur := a.now()

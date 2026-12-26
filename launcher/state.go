@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const launcherVersion = "1.9.5"
+const launcherVersion = "1.9.6"
 
 type Settings struct {
 	RAM             int    `json:"ram"` // MB
@@ -129,7 +129,10 @@ type App struct {
 	drop  dropped
 	asked atomic.Int64 // when the page last asked for something
 	told  atomic.Pointer[facts]
-	ended atomic.Bool    // the launcher ended the game itself
+	ended atomic.Bool // the launcher ended the game itself
+	self  selfCache
+	isNew bool // the first start of this version of the launcher
+	shown sync.Once
 	crash map[string]any // the last game that ended without closing normally
 }
 
