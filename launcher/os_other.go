@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !(linux && release) && !(darwin && release)
 
 package main
 
@@ -56,3 +56,10 @@ func instanceFolders() []string   { return []string{filepath.Join(os.Getenv("NTN
 
 func localFolder(p string) bool                       { return true }
 func pickFolder(a *App, title string) (string, error) { return os.Getenv("NTNH_PICK"), nil }
+
+const javaFile = "javaw.exe"
+
+// Closing the sign-in window can be seen here.
+const leftoverWait, signInHint = 8, ""
+
+func engineOpen(root string) bool { return engineWindow(root) }

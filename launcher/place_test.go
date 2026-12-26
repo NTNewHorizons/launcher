@@ -9,6 +9,14 @@ import (
 
 func TestPlaceFor(t *testing.T) {
 	d := t.TempDir()
+	if !localFolder(d) { // Linux and Macs do not install into the folder for temporary files
+		h, _ := os.UserHomeDir()
+		var err error
+		if d, err = os.MkdirTemp(h, "ntnh-test-*"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(d) })
+	}
 	ok := func(p, want string, found bool) {
 		t.Helper()
 		if g, err := placeFor(p); err != nil || g.Path != want || g.Found != found {

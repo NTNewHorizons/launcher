@@ -126,6 +126,8 @@ type App struct {
 	ping  pingCache
 	win   window
 	site  site
+	drop  dropped
+	asked atomic.Int64 // when the page last asked for something
 	told  atomic.Pointer[facts]
 	ended atomic.Bool    // the launcher ended the game itself
 	crash map[string]any // the last game that ended without closing normally

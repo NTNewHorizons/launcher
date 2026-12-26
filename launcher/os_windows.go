@@ -36,6 +36,8 @@ var (
 	pDwmAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 )
 
+const javaFile = "javaw.exe"
+
 var windowTitle = appName
 
 func homeDir() string {
@@ -518,3 +520,8 @@ func shortcut(lnk, target, dir string) error {
 	defer call(file, 2)
 	return call(file, 6, u16(lnk), 1) // IPersistFile::Save
 }
+
+// Closing the sign-in window can be seen here.
+const leftoverWait, signInHint = 8, ""
+
+func engineOpen(root string) bool { return engineWindow(root) }

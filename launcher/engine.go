@@ -25,7 +25,21 @@ import (
 //go:embed assets/ntnh-quickjoin.jar
 var quickJoinBytes []byte
 
+// These are set where Windows does it differently.
+var (
+	engineURL func(version string) string  // the package for this system: on Linux and the Mac
+	javaCheck func(v string) error         // whether this computer can run that Java: on the Mac
+	unzipApp  func(zip, dest string) error // unpacks a zip that holds a Mac app
+)
+
 func (a *App) engineExe() string { return filepath.Join(a.root, "engine", eng.exe) }
+
+func engineFrom(b engineBuild) string {
+	if engineURL != nil {
+		return engineURL(b.version)
+	}
+	return b.url()
+}
 
 func (a *App) engineVersionFile() string { return filepath.Join(a.root, "engine", "version.txt") }
 
@@ -70,13 +84,14 @@ func (a *App) getEngine(ctx context.Context, t *Task, have string) error {
 			return nil
 		}
 		t.Stage("Downloading "+eng.name+", which starts the game", "bytes", 0)
-		if err = download(ctx, b.url(), tmp, t.Add); err == nil {
+		if err = download(ctx, engineFrom(b), tmp, t.Add); err == nil {
 			if h, e := hashFile(tmp, sha256.New()); e != nil || !strings.EqualFold(h, b.sum) {
 				return errors.New("the " + eng.name + " download arrived damaged; try again")
 			}
 			if err := unpack(tmp, filepath.Join(a.root, "engine"), eng.exe); err != nil {
 				return err
 			}
+			os.Remove(filepath.Join(a.root, "engine", "portable.txt")) // it is told where its folder is; the start script on Linux would name another
 			return os.WriteFile(a.engineVersionFile(), []byte(b.version+"\n"), 0o644)
 		}
 		var he *httpError
@@ -89,6 +104,20 @@ func (a *App) getEngine(ctx context.Context, t *Task, have string) error {
 
 // unpack extracts a zip, dropping the folders above the file named by anchor.
 func unpack(zipPath, dest, anchor string) error {
+	if isGzip(zipPath) {
+		return unpackTar(zipPath, dest, anchor)
+	}
+	if unzipApp != nil {
+		next := dest + ".new"
+		os.RemoveAll(next)
+		if err := unzipApp(zipPath, next); err != nil {
+			return err
+		}
+		if !exists(filepath.Join(next, anchor)) {
+			return fmt.Errorf("the download does not contain %s", anchor)
+		}
+		return swapIn(next, dest)
+	}
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
@@ -133,7 +162,11 @@ func unpack(zipPath, dest, anchor string) error {
 			return err
 		}
 	}
-	// The old folder is moved away whole, so a failure never leaves half of one.
+	return swapIn(next, dest)
+}
+
+// swapIn puts a new folder in place of the old one. The old one is moved away whole, so a failure never leaves half of one.
+func swapIn(next, dest string) error {
 	old := dest + ".old"
 	os.RemoveAll(old)
 	if err := replaceFile(dest, old); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -148,7 +181,7 @@ func unpack(zipPath, dest, anchor string) error {
 }
 
 func (a *App) javaExe(v string) string {
-	return filepath.Join(a.root, "java", v, "bin", "javaw.exe")
+	return filepath.Join(a.root, "java", v, "bin", javaFile)
 }
 
 // Java comes straight from Eclipse Temurin's GitHub releases. Asking api.adoptium.net for the newest one first
@@ -159,6 +192,11 @@ var javaBuilds = map[string]struct{ url, sum string }{
 }
 
 func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
+	if javaCheck != nil {
+		if err := javaCheck(v); err != nil {
+			return err
+		}
+	}
 	if exists(a.javaExe(v)) {
 		return nil
 	}
@@ -178,7 +216,7 @@ func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
 	if h, err := hashFile(tmp, sha256.New()); err != nil || !strings.EqualFold(h, b.sum) {
 		return errors.New("the Java download arrived damaged; try again")
 	}
-	return unpack(tmp, filepath.Join(a.root, "java", v), "bin/javaw.exe")
+	return unpack(tmp, filepath.Join(a.root, "java", v), "bin/"+javaFile)
 }
 
 // modernJava tells whether lwjgl3ify is on, which moves the game to Java 21.
