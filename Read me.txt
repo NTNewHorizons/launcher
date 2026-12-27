@@ -7,6 +7,8 @@ NTNH LAUNCHER 2.0
 4. Press Play and sign in with the Microsoft account that owns Minecraft: Java Edition.
    To play offline instead, press Sign in under the menu first and add an offline account.
 
+To remove NTNH, open Uninstall.exe. It asks whether to keep your worlds.
+
 If a friend gave you a .ntnh setup file, put it next to the launcher before opening it.
 
 CREDITS

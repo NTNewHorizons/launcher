@@ -46,6 +46,7 @@ type confFile struct {
 	Twin    bool   `json:"twin,omitempty"`    // switched on from an example
 	Pack    bool   `json:"pack"`
 	Recipes int    `json:"recipes,omitempty"`
+	Things  int    `json:"things,omitempty"` // vehicles and parts with a recipe page of their own
 	items   []confItem
 }
 
@@ -327,7 +328,7 @@ func confItems(p string, data []byte) []confItem {
 
 func (a *App) confRead(p string) (*confFile, []byte, error) {
 	st, err := os.Stat(a.disk(p))
-	if err != nil || st.Size() > 1<<20 {
+	if err != nil || st.Size() > 1<<20 && (p != vehFile || st.Size() > 16<<20) {
 		return nil, nil, errors.New("That file is not there any more.")
 	}
 	b, err := os.ReadFile(a.disk(p))
@@ -338,6 +339,21 @@ func (a *App) confRead(p string) (*confFile, []byte, error) {
 	base, noBase := a.pristine(p)
 	f.Pack = noBase == nil
 	a.titleHBM(f)
+	if p == vehFile {
+		if f.Things = len(a.vehiclePacks()); f.Things > 0 {
+			f.Title = "Recipes"
+			if l, err := a.vehicles(); err == nil {
+				for _, it := range l.Items {
+					if it.Changed {
+						f.Changed++
+					}
+				}
+			} else {
+				f.Changed = 1
+			}
+			return f, b, nil
+		}
+	}
 	if isRecipes(p) {
 		confMu.Lock()
 		defer confMu.Unlock()
@@ -422,6 +438,13 @@ func (a *App) confGroups() []*confGroup {
 		top, _, _ := strings.Cut(strings.TrimPrefix(p, "config/"), "/")
 		raw := strings.TrimSuffix(top, path.Ext(top))
 		k := squash(raw)
+		if vehNames[k] { // Immersive Vehicles still goes by its first name, MTS, here
+			for _, n := range known {
+				if strings.HasPrefix(n.key, "immersivevehicles") {
+					return n.id, n.name, false
+				}
+			}
+		}
 		best := named{}
 		for _, n := range known {
 			if n.key == k {

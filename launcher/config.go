@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"reflect"
@@ -262,6 +263,9 @@ func changedKeys(p string, base, mine []byte) map[string]string {
 			out[k] = v
 		}
 	}
+	if p == vehFile {
+		maps.Copy(out, addedKeys(p, base, mine))
+	}
 	return out
 }
 
@@ -281,7 +285,12 @@ func sameValue(a, b string) bool {
 
 func setKeys(p string, data []byte, set map[string]string) ([]byte, int) {
 	if isJSON(p) {
-		return setJSON(data, set)
+		out, n := setJSON(data, set)
+		if p == vehFile {
+			more, k := addJSON(out, set)
+			return more, n + k
+		}
+		return out, n
 	}
 	n := 0
 	out := eachKey(p, data, func(k, v string) (string, bool) {
@@ -294,12 +303,33 @@ func setKeys(p string, data []byte, set map[string]string) ([]byte, int) {
 	return out, n
 }
 
-// mergeConfig puts the player's changed settings into the pack's new file.
+// mergeConfig puts the player's changed settings, and entries of their own, into the pack's new file.
 func mergeConfig(p string, base, mine, theirs []byte) ([]byte, int) {
+	return mergePick(p, base, mine, theirs, nil)
+}
+
+// mergePick does the same, with a say in everything that both changed.
+func mergePick(p string, base, mine, theirs []byte, pick picker) ([]byte, int) {
 	if !keyed(p) {
 		return theirs, 0
 	}
-	return setKeys(p, theirs, changedKeys(p, base, mine))
+	set, was, now := changedKeys(p, base, mine), readKeys(p, base), readKeys(p, theirs)
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		if t, ok := now[k]; ok {
+			v := set[k]
+			if b, ok := was[k]; ok {
+				set[k] = mergeValue(p, k, b, v, t, pick)
+			} else if !sameValue(v, t) && pick.ask(change3{Where: k, Kind: "both", Mine: &v, New: &t}) {
+				set[k] = t
+			}
+		}
+	}
+	out, n := setKeys(p, theirs, set)
+	more, k := addJSON(out, addedKeys(p, base, mine))
+	if n+k > 0 && isRecipes(p) {
+		more = recipeLines(more, theirs, mine)
+	}
+	return more, n + k
 }
 
 // sameConfig ignores rewrites that games do by themselves: order, comments, spacing.
