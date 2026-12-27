@@ -1,4 +1,4 @@
-NTNH LAUNCHER 2.0
+NTNH LAUNCHER 2.1
 
 1. Take "NTNH Launcher.exe" out of this zip and open it.
 2. Windows may say "Windows protected your PC", because the file is not signed.
