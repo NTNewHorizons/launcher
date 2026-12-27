@@ -653,7 +653,7 @@ func (a *App) confSet(p, key string, val *string) (*confItem, error) {
 	set := map[string]string{key: v}
 	out, n := setKeys(p, b, set)
 	if n > 0 {
-		if err := a.confWrite(p, out); err != nil {
+		if err := a.confSave(p, out); err != nil {
 			return nil, err
 		}
 		a.markLists(p, set)
@@ -696,7 +696,7 @@ func (a *App) confText(p, text string) error {
 	if strings.HasSuffix(strings.ToLower(p), ".cfg") && strings.Count(string(old), "{")-strings.Count(string(old), "}") == 0 && strings.Count(text, "{") != strings.Count(text, "}") {
 		return errors.New("A { or } is missing, so nothing was saved.")
 	}
-	if err := a.confWrite(p, []byte(text)); err != nil {
+	if err := a.confSave(p, []byte(text)); err != nil {
 		return err
 	}
 	was, set := readKeys(p, old), map[string]string{}
@@ -716,5 +716,5 @@ func (a *App) confReset(p string) error {
 	if err != nil {
 		return errors.New("The pack has no version of this file to go back to.")
 	}
-	return a.confWrite(p, b)
+	return a.confSave(p, b)
 }

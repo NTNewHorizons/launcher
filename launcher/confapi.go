@@ -16,9 +16,7 @@ func confAPI(a *App, m map[string]apiFunc, idle func() error) {
 		if !confPath(p) {
 			return errors.New("That is not a config file.")
 		}
-		if gameRunning(a.root) {
-			return errors.New("Close Minecraft first. It can overwrite its config files while it runs.")
-		}
+		a.settleOpenEdits(!gameRunning(a.root))
 		return nil
 	}
 	m["conf"] = func(r *http.Request, in func(any) error) (any, error) { return a.confGroups(), nil }
@@ -74,6 +72,9 @@ func confAPI(a *App, m map[string]apiFunc, idle func() error) {
 		if err := confFree(map[bool]string{true: vehFile, false: q.Path}[q.Path == vehReview]); err != nil {
 			return nil, err
 		}
+		if gameRunning(a.root) {
+			return nil, errors.New("Close Minecraft first.")
+		}
 		return nil, a.decide(q.Path, q.Sum, q.How, q.Take)
 	}
 	m["conf/vehicles"] = func(r *http.Request, in func(any) error) (any, error) { return a.vehicles() }
@@ -97,6 +98,28 @@ func confAPI(a *App, m map[string]apiFunc, idle func() error) {
 		}
 		return a.vehicles()
 	}
+	m["conf/vehicles/set"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Items []vehRecipe
+			Parts *bool // the crafting recipes that go with NTNHify
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(vehFile); err != nil {
+			return nil, err
+		}
+		if err := a.vehiclesSet(q.Items); err != nil {
+			return nil, err
+		}
+		if q.Parts != nil {
+			if err := a.ntnhPartsSet(*q.Parts); err != nil {
+				return nil, err
+			}
+		}
+		return a.vehicles()
+	}
+	m["conf/vehicles/ntnh"] = func(r *http.Request, in func(any) error) (any, error) { return a.ntnhPlan() }
 	m["conf/switch"] = func(r *http.Request, in func(any) error) (any, error) {
 		var q struct {
 			Path string

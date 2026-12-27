@@ -33,6 +33,7 @@ func serverNote(version string, changed []string) string {
 2. Make sure the server runs NTNH ` + version + `, the version this config came from.
 3. Make a copy of the server's "config" folder, in case you want to go back.
 4. Put the "config" folder from this zip into the server's main folder, the one with server.properties in it.
+   If there is a "scripts" folder in this zip, put that there too.
    Let it replace the files that are there. On a rented server, use the file manager or FTP of your host.
 5. Start the server.
 
@@ -70,6 +71,9 @@ func (a *App) serverZip(to string) (*serverConfig, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if exists(a.disk(ntnhScript)) {
+		files = append(files, ntnhScript)
 	}
 	sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i]) < strings.ToLower(files[j]) })
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {

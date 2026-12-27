@@ -164,7 +164,7 @@ func (a *App) handler(host, token string) http.Handler {
 }
 
 func (a *App) serveFile(w http.ResponseWriter, r *http.Request, p string) {
-	if a.serveShot(w, r, p) {
+	if a.serveShot(w, r, p) || a.serveIcon(w, r, p) {
 		return
 	}
 	if n, ok := strings.CutPrefix(p, "bg/"); ok {
@@ -282,7 +282,10 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		out["engine"], out["playing"] = engine, game
 		if root != "" && !a.busy() {
-			out["review"], out["borderless"] = a.reviewSign(), a.borderless()
+			if !engine && !game {
+				a.settleOpenEdits(true)
+			}
+			out["review"], out["borderless"], out["icons"] = a.reviewSign(), a.borderless(), a.iconStamp()
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()

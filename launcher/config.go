@@ -379,3 +379,15 @@ func (a *App) confWrite(p string, b []byte) error {
 	}
 	return nil
 }
+
+// confSave is confWrite for what the player changed.
+func (a *App) confSave(p string, b []byte) error {
+	was, _ := os.ReadFile(a.disk(p))
+	if err := a.confWrite(p, b); err != nil {
+		return err
+	}
+	if gameRunning(a.root) {
+		return a.noteOpenEdit(p, was, b)
+	}
+	return nil
+}

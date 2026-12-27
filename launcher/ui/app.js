@@ -325,6 +325,7 @@ function draw() {
   const pos = fid && f.selectionStart;
   root.replaceChildren((S.installed ? pages[page] : pages.setup)() || '');
   root.dataset.page = S.installed ? page : 'setup';
+  $('#later').hidden = !(S.installed && S.playing && page === 'config');
   const n = root.querySelector('.scroll');
   if (n && key === root.dataset.page) n.scrollTop = top;
   if (fid) { const e = document.getElementById(fid); if (e && e !== document.activeElement) { e.focus(); try { e.setSelectionRange(pos, pos); } catch { } } }
@@ -800,7 +801,7 @@ async function cSet(p, it, value, row) {
   row.replaceWith(cRow(p, it));
 }
 function cRow(p, it) {
-  const shut = busy() || S.playing, id = { 'aria-label': it.name, disabled: shut };
+  const shut = busy(), id = { 'aria-label': it.name, disabled: shut };
   let row;
   const set = v => { if (v !== it.value) cSet(p, it, v, row); };
   const enter = e => { if (e.key === 'Enter') e.target.blur(); };
@@ -816,12 +817,12 @@ function cRow(p, it) {
     was != null ? h('div.sub', h('span.tag', { style: 'margin:0' }, 'Changed'), ', the pack has ' + was + '. ', h('button.link', { disabled: shut, onclick: () => cSet(p, it, null, row) }, 'Use pack value')) : null),
     h('div.act', box));
 }
-const shutNow = () => busy() || S.playing;
+const shutNow = busy; // the game may be open: a change waits for its next start
 const textWord = () => shutNow() ? 'View as text' : 'Edit as text';
 const cText = tryit(async (path, typed) => {
   const f = await api('conf/file?path=' + encodeURIComponent(path)), t = h('textarea.code', { rows: 20, spellcheck: false, 'aria-label': 'File text', value: typed ?? f.text, readonly: shutNow() });
   setTimeout(() => { t.focus(); t.setSelectionRange(0, 0); t.scrollTop = 0; });
-  if (shutNow()) return dialog(f.name, [h('p.dim', S.playing ? 'You can look, but not change it while Minecraft is running.' : 'You can look, but not change it while the launcher is busy.'), t], [['Close', false, 'main']]);
+  if (shutNow()) return dialog(f.name, [h('p.dim', 'You can look, but not change it while the launcher is busy.'), t], [['Close', false, 'main']]);
   if (!await dialog(f.name, t, [['Cancel', false], ['Save', true, 'main']]) || t.value === f.text) return;
   try { await api('conf/text', { path, text: t.value }); } catch (e) { toast(e.message, true); return cText(path, t.value); }
   toast('Saved.'); refresh();
@@ -838,7 +839,7 @@ const isRec = f => /^config\/hbmRecipes\//.test(f.path);
 const cBy = (l, f) => { const m = new Map(); for (const x of l) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return [...m.values()]; };
 const cShow = f => h('button.link', { onclick: () => open('file', f.path), title: 'Opens the folder with this file selected' }, 'Show in folder');
 const cTools = f => h('div.act', cShow(f), h('button.link', { onclick: () => cText(f.path) }, textWord()),
-  f.changed && f.pack ? h('button.link', { disabled: busy() || S.playing, onclick: () => cReset(f) }, 'Reset') : null);
+  f.changed && f.pack ? h('button.link', { disabled: busy(), onclick: () => cReset(f) }, 'Reset') : null);
 function cSec(key, title, sub, rows, many) {
   const on = cFold[key] ?? !many, box = h('div.folded', { hidden: !on });
   let full = false;
@@ -888,7 +889,6 @@ const cModRow = x => h('button.row.pickrow', { onclick: () => cGo(x.id) }, h('di
 pages.config = () => {
   if (cVeh) return vPage();
   if (cRec) return rPage();
-  const locked = S.playing ? 'Minecraft is running, so settings are locked. Close it to change them.' : null;
   const find = h('div.tools', h('input', { id: 'cq', type: 'search', placeholder: cMod ? 'Search in ' + cMod.name : 'Find a mod or setting', 'aria-label': 'Find a mod or setting', value: cQ, style: 'flex:1 1 220px', oninput: e => cType(e.target.value) }),
     h('div.pick', [[false, 'All'], [true, 'Changed']].map(([k, t]) => h('button', { 'aria-pressed': String(cOnly === k), onclick: () => { cOnly = k; cFind(); draw(); } }, t))));
   const tools = [h('button.btn.small', { onclick: () => cMod ? open('file', cMod.files[0].path) : open('config') }, 'Open config folder'),
@@ -897,38 +897,51 @@ pages.config = () => {
   if (cHits) {
     const n = cHits.hits.length, named = cMod ? [] : cNamed(cQ), secs = cBy(cHits.hits, x => x.path + '|' + (x.section || ''));
     const files = cMod && !cOnly ? cMod.files.filter(f => !f.items.length && !(f.example && cMod.files.some(x => x.twin && x.path === f.path.replace('/_hbm', '/hbm'))) && (!isRec(f) || f.recipes) && cQ.toLowerCase().split(/\s+/).every(w => (f.things ? 'vehicle and part ' : '').concat(f.title).toLowerCase().includes(w))) : [];
-    return plate(cMod ? cMod.name : 'Mod config', locked ? locked : cOnly && !cQ.trim() ? 'Every setting that differs from the pack.' : cHits.more ? (named.length ? plural(named.length, 'mod') + ' and the ' : '') + n + ' closest ' + (named.length ? 'settings' : 'matches') + '. Add a word to narrow it down.' : (named.length ? plural(named.length, 'mod') + ' and ' : '') + plural(n, 'setting') + ' found.', tools, find,
+    return plate(cMod ? cMod.name : 'Mod config', cOnly && !cQ.trim() ? 'Every setting that differs from the pack.' : cHits.more ? (named.length ? plural(named.length, 'mod') + ' and the ' : '') + n + ' closest ' + (named.length ? 'settings' : 'matches') + '. Add a word to narrow it down.' : (named.length ? plural(named.length, 'mod') + ' and ' : '') + plural(n, 'setting') + ' found.', tools, find,
       named.length ? h('div', h('div.cfile', h('h2', 'Mods')), (cAll ? named : named.slice(0, 6)).map(cModRow), named.length > 6 && !cAll ? h('button.link', { onclick: () => { cAll = true; draw(); } }, 'Show all ' + named.length + ' mods') : null) : null, named.length && n ? h('div.cfile', h('h2', 'Settings')) : null,
       files.length ? h('div', h('div.cfile', h('h2', 'Recipes and lists')), files.map(f => f.things ? h('button.row.pickrow', { onclick: vOpen }, h('div', h('div.name', 'Vehicle and part recipes'), h('div.sub', plural(f.things, 'recipe')))) : isRec(f) ? h('button.row.pickrow', { onclick: () => rOpen(f.path) }, h('div', h('div.name', f.title), h('div.sub', plural(f.recipes || 0, 'recipe')))) : h('div.row', h('div', h('div.name', f.title), h('div.sub', f.name)), h('div.act', cShow(f), h('button.link', { onclick: () => cText(f.path) }, textWord()))))) : null,
       secs.map(s => h('div', h('div.cfile', h('div', h('h2', s[0].section || s[0].file), h('div.sub', [...new Set([cMod ? null : s[0].mod, s[0].section ? s[0].file : null])].filter(Boolean).join(', '), s[0].about ? h('div', s[0].about) : null))), s.map(x => cRow(x.path, x)))),
       n || files.length || named.length ? null : h('p.dim', cOnly ? 'Nothing here differs from the pack.' : cMod ? 'Nothing in ' + cMod.name + ' matches that.' : 'No mod or setting matches that.'));
   }
-  if (cMod) return plate(cMod.name, locked || 'Changes count from the next time you start the game.', tools, find, server, h('div', cMods()));
-  return plate('Mod config', locked ? locked : conf ? null : 'Reading the config files', tools, find,
-    S.review ? h('div.note.recnote', h('span', 'An update changed something that you changed too.'), h('button.link', { disabled: !!locked, onclick: askReviews }, 'Look at it')) : null,
+  if (cMod) return plate(cMod.name, S.playing ? null : 'Changes count from the next time you start the game.', tools, find, server, h('div', cMods()));
+  return plate('Mod config', conf ? null : 'Reading the config files', tools, find,
+    S.review ? h('div.note.recnote', h('span', 'An update changed something that you changed too.'), h('button.link', { disabled: S.playing, onclick: askReviews }, 'Look at it')) : null,
     h('div', (conf || []).map((x, i, l) => [x.other && !(i && l[i - 1].other) ? h('h3', { style: 'margin:16px 0 6px' }, 'Not matched to an installed mod') : null, cModRow(x)])));
 };
 window.addEventListener('focus', () => { if (page === 'config' && !cRec && !cVeh && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !$('dialog[open]')) refresh(); }); // files may have been edited outside
 
 // ---- Immersive Vehicles recipes ----
 // A recipe is a common part, plus an extra part for each version of the thing, such as the dye of its colour.
+let vPlan = null; // what NTNHify would do
 let cVeh = null, vQ = '', vKind = '', vMax = 60, vEdit = null, vDraft = null, vUndo = [];
 const vKey = it => it.pack + ':' + it.sys, vPart = it => ({ common: it.common, extra: Object.fromEntries(it.variants.map(v => [v.sub, v.extra])) });
-const vOpen = tryit(async () => { cVeh = await api('conf/vehicles'); vQ = ''; vKind = ''; vMax = 60; vEdit = vDraft = null; vUndo = []; draw(); cTop(); });
+const vLoadPlan = async () => { vPlan = await api('conf/vehicles/ntnh').catch(() => null); };
+const vOpen = tryit(async () => { cVeh = await api('conf/vehicles'); await vLoadPlan(); vQ = ''; vKind = ''; vMax = 60; vEdit = vDraft = null; vUndo = []; draw(); cTop(); });
 const vSend = tryit(async (it, to, keep) => {
   const was = keep ? structuredClone(vPart(it)) : null, r = await api('conf/vehicle', { pack: it.pack, sys: it.sys, ...to });
   if (keep) vUndo.push([vKey(it), was, it.name]);
-  cVeh = r; vEdit = vDraft = null; draw(); return true;
+  cVeh = r; vEdit = vDraft = null; await vLoadPlan(); draw(); return true;
+});
+// Many recipes at once, with one Undo for all of them.
+const vMany = tryit(async (items, label, parts) => {
+  const by = new Map(cVeh.items.map(x => [vKey(x), x])), was = items.map(r => { const it = by.get(r.pack + ':' + r.sys); return { pack: it.pack, sys: it.sys, ...structuredClone(vPart(it)) }; });
+  const hadParts = !!(vPlan && vPlan.done.length);
+  cVeh = await api('conf/vehicles/set', { items, parts });
+  if (label) vUndo.push([null, was, label, parts == null ? undefined : hadParts]);
+  vEdit = vDraft = null; await vLoadPlan(); draw(); return true;
 });
 const vBack = async () => {
   if (vDraft && vDraft.steps.length) { vDraft.x = vDraft.steps.pop(); return draw(); }
   const u = vUndo.pop(); if (!u) return;
-  const it = cVeh.items.find(x => vKey(x) === u[0]);
+  const it = u[0] && cVeh.items.find(x => vKey(x) === u[0]);
+  if (!u[0]) { if (!await vMany(u[1], '', u[3])) return vUndo.push(u); return toast('Undone: ' + u[2] + '.'); }
   if (it && !await vSend(it, u[1])) return vUndo.push(u);
   toast('Undone: ' + u[2] + ' is back to how it was.');
 };
 const vCut = s => { const i = s.lastIndexOf(':'); return [s.slice(0, i), s.slice(i + 1)]; };
 const vName = id => cVeh.names[id] || id;
+// The item's own picture, once the game has drawn them. The room for it stays when there is none for this one.
+const ipic = (kind, id) => S.icons ? h('span.ipic', h('img', { src: 'icon?v=' + S.icons + '&kind=' + kind + '&id=' + encodeURIComponent(id), alt: '', loading: 'lazy', onerror: e => e.target.remove() })) : null;
 // Asks for an item. Gives back what the recipe file calls it.
 const vAsk = async title => { const p = await askThing(title, '', cVeh.exact); if (p) cVeh.names[p.id] = p.name; return p && p.id; };
 // kind: i for single items, f for fluids, m for molten materials, nothing for items and groups of alike ones.
@@ -943,12 +956,52 @@ function askThing(title, kind, exact) {
     const l = await api('conf/ingredient?kind=' + kind + '&q=' + encodeURIComponent(q)).catch(() => []); if (m !== n) return;
     if (!l.some(x => x.id === q) && /^[^:\s"\\]+:[^:\s"\\]+(:\d{1,5})?$/.test(q) && !exact && kind !== 'f' && kind !== 'm') l.push({ id: q, name: q, mod: 'Exactly as typed' });
     if (!l.length) return say('Nothing is called that.');
-    list.replaceChildren(...l.map(p => h('button.row.pickrow', { title: p.id, onclick: () => take(p) }, h('div', h('div.name', p.name), h('div.sub', p.mod, /^oredict:/.test(p.id) || p.id === p.name ? null : ', ' + p.id)))));
+    list.replaceChildren(...l.map(p => h('button.row.pickrow', { title: p.id, onclick: () => take(p) }, ipic(kind, p.id), h('div', h('div.name', p.name), h('div.sub', p.mod, /^oredict:/.test(p.id) || p.id === p.name ? null : ', ' + p.id)))));
   };
   const box = h('input', { type: 'search', placeholder: hint, 'aria-label': hint, style: 'width:100%', oninput: e => { clearTimeout(wait); const q = e.target.value.trim(); wait = setTimeout(() => find(q), 200); }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const b = list.querySelector('button'); if (b) b.click(); } } });
   say(start); setTimeout(() => box.focus());
   return dialog(title, [box, list], [['Cancel', null]]).then(() => got);
 }
+// Lets the player pick one of the things that the recipes use.
+function askUsed(title) {
+  const uses = new Map(); // by name: packs spell the same thing in more than one way
+  for (const it of cVeh.items) for (const id of new Set([...it.common, ...it.variants.flatMap(v => v.extra)].flat().map(s => vCut(s)[0]))) {
+    const n = vName(id); if (!uses.has(n)) uses.set(n, { name: n, ids: new Set(), of: new Set() }); uses.get(n).ids.add(id); uses.get(n).of.add(it);
+  }
+  const all = [...uses.values()].sort((a, b) => b.of.size - a.of.size || a.name.localeCompare(b.name)), list = h('div'); let got = null;
+  const show = q => { const w = q.toLowerCase().split(/\s+/).filter(Boolean), l = all.filter(x => w.every(y => x.name.toLowerCase().includes(y)));
+    list.replaceChildren(...(l.length ? l.slice(0, 60).map(x => h('button.row.pickrow', { onclick: () => { got = x; $('#dlg').close(); } }, ipic('', [...x.ids][0]), h('div', h('div.name', x.name), h('div.sub', 'In ' + plural(x.of.size, 'recipe'))))) : [h('p.dim', 'No recipe here uses that.')])); };
+  const box = h('input', { type: 'search', placeholder: 'Find an ingredient', 'aria-label': 'Find an ingredient', style: 'width:100%', oninput: e => show(e.target.value), onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); const b = list.querySelector('button'); if (b) b.click(); } } });
+  show(''); setTimeout(() => box.focus());
+  return dialog(title, [box, list], [['Cancel', null]]).then(() => got);
+}
+const vSwapAll = tryit(async () => {
+  const from = await askUsed('Swap what everywhere?'); if (!from) return;
+  const to = await vAsk('Use what instead of ' + from.name + '?'); if (!to || from.ids.has(to)) return;
+  const self = it => to.replace(/^[^:]+:/, '').split(':')[0] === it.pack + '.' + it.sys, l = [...from.of].filter(it => !self(it)); // nothing is made from itself
+  if (!l.length) return toast('Nothing uses that.', true);
+  const rate = h('input', { type: 'text', inputmode: 'decimal', value: '1', 'aria-label': 'How many for each one', style: 'width:84px' });
+  for (;;) {
+    if (!await dialog('Swap ' + from.name + ' everywhere?', [h('p', 'This changes ' + plural(l.length, 'recipe') + '. One Undo takes it all back.'),
+      h('div.recline', h('span', 'Every 1'), ipic('', [...from.ids][0]), h('b', from.name), h('span', 'becomes'), rate, ipic('', to), h('b', vName(to))),
+      h('ul.cols', l.slice(0, 10).map(it => h('li', it.name)), l.length > 10 ? h('li.dim', 'and ' + (l.length - 10) + ' more') : null)], [['Cancel', false], ['Swap', true, 'main']])) return;
+    const k = +rate.value.trim().replace(',', '.'); if (!(k > 0 && k <= 1000)) { toast('Type a number above 0, such as 1 or 0.5.', true); continue; }
+    const fix = r => { const out = []; for (const s of r) { let [id, n] = vCut(s); if (from.ids.has(id)) { id = to; n = String(Math.max(1, Math.ceil(n * k - 1e-9))); } const i = out.findIndex(x => vCut(x)[0] === id); if (i >= 0) out[i] = id + ':' + (+vCut(out[i])[1] + +n); else out.push(id + ':' + n); } return out; };
+    if (await vMany(l.map(it => ({ pack: it.pack, sys: it.sys, common: it.common.map(fix), extra: Object.fromEntries(it.variants.map(v => [v.sub, v.extra.map(fix)])) })), from.name + ' is back in ' + plural(l.length, 'recipe'))) toast(plural(l.length, 'recipe') + ' changed.');
+    return;
+  }
+});
+const vNtnh = tryit(async () => {
+  await vLoadPlan(); const p = vPlan; if (!p) return toast('The recipes could not be read.', true);
+  if (!p.todo.length) {
+    if (await dialog('Put IV\'s own recipes back?', h('p', plural(p.done.length, 'recipe') + ' will go back to how the vehicle packs made ' + (p.done.length === 1 ? 'it' : 'them') + '. Recipes you changed yourself stay as they are.'), [['Cancel', false], ['Put back', true, 'main']]) && await vMany(p.done.map(r => ({ pack: r.pack, sys: r.sys })), 'NTNH\'s recipes are back', false)) toast('IV\'s own recipes are back.');
+    return;
+  }
+  if (await dialog('NTNHify IV crafting recipes?', [h('p', p.old ? plural(p.todo.length, 'recipe') + ' will be brought up to date.' : plural(p.todo.length, 'recipe') + ' will use NTNH materials.'),
+    h('ul', h('li', 'Cars and most parts: steel, rubber and copper wire'), h('li', 'Planes and helicopters: aluminium and integrated circuits'), h('li', 'Tanks and guns: weapon steel'), h('li', 'Engines: steel and tungsten'), h('li', 'Instruments: 1 glass pane, 1 cathode ray tube and 1 steel plate'), h('li', 'Springs: 1 steel ingot'), h('li', 'Spark plugs: 1 steel ingot, 1 copper wire and 1 nether quartz'), h('li', 'Ammo: lead, gunmetal casings and TNT')),
+    p.own ? h('p.dim', plural(p.own, 'recipe') + ' you changed yourself will stay as ' + (p.own === 1 ? 'it is.' : 'they are.')) : null], [['Cancel', false], ['NTNHify', true, 'main']])
+    && await vMany(p.todo, p.old ? 'the recipes are how they were' : 'IV\'s own recipes are back', true)) toast(plural(p.todo.length, 'recipe') + ' NTNHified.');
+});
 function vForm(it) {
   if (!vDraft || vDraft.key !== vKey(it)) vDraft = { key: vKey(it), x: structuredClone(vPart(it)), steps: [] };
   const d = vDraft, x = d.x, dead = shutNow(), box = h('div.recform');
@@ -956,7 +1009,7 @@ function vForm(it) {
   const line = (l, i) => { const [id, n] = vCut(l[i]);
     return h('div.recline', h('input', { type: 'text', inputmode: 'numeric', value: n, 'aria-label': 'Amount of ' + vName(id), disabled: dead, style: 'width:72px', onchange: e => {
       const t = e.target.value.trim().replace(/,/g, ''); if (!/^[1-9]\d{0,5}$/.test(t)) { toast('Type a whole number, 1 or more.', true); e.target.value = n; return; } if (t !== n) change(() => l[i] = id + ':' + t); } }),
-      h('span.dim.unit', 'x'), h('span.what', { title: id }, vName(id)),
+      h('span.dim.unit', 'x'), ipic('', id), h('span.what', { title: id }, vName(id)),
       dead ? null : [h('button.link', { onclick: async () => { const to = await vAsk('Use what instead of ' + vName(id) + '?'); if (to && vDraft === d) change(() => l[i] = to + ':' + n); } }, 'Swap'), h('button.link', { onclick: () => change(() => l.splice(i, 1)) }, 'Remove')]); };
   const add = (l, to) => dead ? null : h('button.link', { onclick: async () => { const id = await vAsk('Add what to ' + to + '?'); if (id && vDraft === d) change(() => l.push(id + ':1')); } }, 'Add an ingredient');
   const many = it.variants.length > 1;
@@ -967,7 +1020,7 @@ function vForm(it) {
     if (many) box.append(h('div', { style: 'margin-bottom:14px' }, h('h3', 'On top of that, for each version'), h('div.recpart', it.variants.map(v => { const l = x.extra[v.sub][r];
       return h('div', h('div.name', v.name), l.map((_, i) => line(l, i)), l.length ? null : h('p.dim', 'Nothing extra.'), add(l, v.name)); }))));
   }
-  box.append(dead ? h('p.dim', S.playing ? 'Close Minecraft to change this recipe.' : 'The launcher is busy. Wait a moment to change this recipe.')
+  box.append(dead ? h('p.dim', 'The launcher is busy. Wait a moment to change this recipe.')
     : h('div.tools', h('button.btn.small.main', { onclick: async () => { if (JSON.stringify(x) === JSON.stringify(vPart(it))) { vEdit = vDraft = null; return draw(); } if (await vSend(it, x, true)) toast('Saved.'); } }, 'Save'),
       h('button.btn.small', { onclick: () => { vEdit = vDraft = null; draw(); } }, 'Cancel'),
       it.changed ? h('button.link', { style: 'margin-left:auto', onclick: async () => { if (await vSend(it, {}, true)) toast(it.name + ' is back to the pack\'s recipe.'); } }, 'Use the pack\'s recipe') : null));
@@ -978,9 +1031,11 @@ function vPage() {
   const text = it => it.low ||= [it.name, it.sys, it.packName, ...it.variants.map(v => v.name), ...[...it.common, ...it.variants.flatMap(v => v.extra)].flat().map(s => vName(vCut(s)[0]))].join(' ').toLowerCase();
   const l = cVeh.items.filter(it => (vKind === 'Changed' ? it.changed : !vKind || it.kind === vKind) && words.every(w => text(it).includes(w)));
   const row = it => { const on = vEdit === vKey(it), extra = it.variants.length > 1 ? it.variants.length + ' versions' : '';
-    return h('div', h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { vEdit = on ? null : vKey(it); vDraft = null; draw(); } }, h('div', h('div.name', it.name, it.changed ? h('span.tag', 'Changed') : null), h('div.sub', [it.packName, extra].filter(Boolean).join(', ')))), on ? vForm(it) : null); };
+    return h('div', h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { vEdit = on ? null : vKey(it); vDraft = null; draw(); } }, ipic('', it.pack + ':' + it.sys + (it.variants[0] ? it.variants[0].sub : '')), h('div', h('div.name', it.name, it.changed ? h('span.tag', 'Changed') : null), h('div.sub', [it.packName, extra].filter(Boolean).join(', ')))), on ? vForm(it) : null); };
   const back = h('button.btn.small', { disabled: dead || !(vUndo.length || vDraft && vDraft.steps.length), title: 'Takes back your last change (Ctrl+Z)', onclick: vBack }, 'Undo');
-  return plate('Vehicle and part recipes', S.playing ? 'Minecraft is running, so you can look but not change anything.' : null, [back, h('button.btn.small', { onclick: () => { cVeh = vDraft = null; refresh(); } }, 'Back')],
+  return plate('Vehicle and part recipes', null, [back, h('button.btn.small', { onclick: () => { cVeh = vDraft = null; refresh(); } }, 'Back')],
+    h('div.tools', vPlan && vPlan.todo.length + vPlan.done.length ? h('button.btn' + (vPlan.todo.length ? '.main' : ''), { disabled: dead, onclick: vNtnh }, vPlan.old ? 'Update NTNHified recipes' : vPlan.todo.length ? 'NTNHify IV crafting recipes' : 'Undo NTNHify') : null,
+      h('button.btn', { disabled: dead, onclick: vSwapAll }, 'Swap everywhere')),
     h('div.tools', h('input', { id: 'vq', type: 'search', placeholder: 'Find by name or ingredient, such as mustang', 'aria-label': 'Find a recipe', value: vQ, style: 'flex:1 1 220px', oninput: e => { vQ = e.target.value; vMax = 60; vEdit = vDraft = null; draw(); } }),
       h('select', { 'aria-label': 'What to show', onchange: e => { vKind = e.target.value; vMax = 60; vEdit = vDraft = null; draw(); } }, [['', 'Everything'], ...(changed ? [['Changed', 'Changed by you']] : []), ...kinds.map(k => [k, k])].map(([v, t]) => h('option', { value: v, selected: v === vKind }, t)))),
     h('p.note', 'On a server, the server needs the same recipe file. Yours counts in singleplayer.'),
@@ -1058,6 +1113,7 @@ const rMeta = s => s.m && isN(s.v[s.m]) && s.m !== s.c ? num(s.v[s.m]) : '0';
 const rAmt = s => s.n && isN(s.v[s.n]) && s.n !== s.c ? num(s.v[s.n]) : s.k === 'f' ? '' : '1';
 const nameOf = (k, id, meta) => cRec.names[k + '\t' + id + (k === 'i' ? '\t' + meta : '')] || id;
 const rName = s => nameOf(s.k, s.v[s.at], rMeta(s));
+const rPic = s => ipic(s.k, s.k === 'o' ? 'oredict:' + s.v[s.at] : s.k === 'i' ? s.v[s.at] + ':' + rMeta(s) : s.v[s.at]);
 const pct = c => +(c * 100).toFixed(2) + '%';
 function rSay(s, chance) {
   const n = rAmt(s), c = chance ?? (s.c ? num(s.v[s.c]) : '');
@@ -1135,7 +1191,8 @@ function rRow(x, i) {
   const subs = rSubs(x), outer = subs[0] === x ? null : rParts(x), l = subs.map(y => { const p = rParts(y); return { in: has(p, 'in'), out: outer && outer.out.length ? (num(y.outputAmount) ? (+num(y.outputAmount)).toLocaleString('en-US') + ' mB ' : '') + rName(outer.out[0].s) : has(p, 'out') }; });
   const own = typeof x.name === 'string' && cRec.names['r\t' + x.name] || (x.recipeKey ? titleWord(x.recipeKey) : '');
   const raw = JSON.stringify(x), title = rTitle(x, own, l);
-  return { i, x, title, from: l[0].in, low: (title + ' ' + own + ' ' + l.map(y => y.in + ' ' + y.out).join(' ') + ' ' + raw).toLowerCase(), last: raw.includes('bedrock_ore'), none: !Object.keys(x).length };
+  const ps = rParts(x), shown = [...ps.out, ...(l.length ? rParts(subs[0]).out : []), ...ps.in].find(o => o.s.v[0] !== 'NONE');
+  return { i, x, title, pic: shown && shown.s, from: l[0].in, low: (title + ' ' + own + ' ' + l.map(y => y.in + ' ' + y.out).join(' ') + ' ' + raw).toLowerCase(), last: raw.includes('bedrock_ore'), none: !Object.keys(x).length };
 }
 const titleWord = s => s.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 const rSend = tryit(async (i, was, now, keep) => {
@@ -1190,7 +1247,7 @@ function rForm(row) {
     const setN = m => { if (+num(m) < 1 && s.k !== 'f') { toast('That has to be 1 or more.', true); return; } if (s.c === 1) { v.splice(1, 0, m); } else v[s.n || 1] = m; };
     const total = p.alt ? p.box.slice(1).reduce((a, y) => a + +num(y[2]), 0) : 0, chance = p.alt && p.list ? null : s.c ? [v[s.c], z => v[s.c] = z] : p.wrap && isN(p.wrap[2]) ? [p.wrap[2], z => p.wrap[2] = z] : null;
     return h('div.recline', p.alt && p.list ? h('span.dim.or', p.first ? 'One of' : 'or') : null, s.bare ? null : numBox(mk(n || '0'), setN, 'Amount'), h('span.dim.unit', s.bare ? '100 mB' : s.k === 'f' ? 'mB' : s.k === 'm' ? 'units' : 'x'),
-      h('span.what', { title: v[s.at] }, rName(s)), s.k === 'o' ? h('span.dim', 'or the same from other mods') : s.k === 'm' && +n ? h('span.dim', +(n / 72).toFixed(2) + ' ingots') : null,
+      rPic(s), h('span.what', { title: v[s.at] }, rName(s)), s.k === 'o' ? h('span.dim', 'or the same from other mods') : s.k === 'm' && +n ? h('span.dim', +(n / 72).toFixed(2) + ' ingots') : null,
       s.k === 'f' && isN(v[2]) && +num(v[2]) ? h('span.dim', num(v[2]) + ' PU pressure') : null,
       chance ? [numBox(chance[0], chance[1], 'Chance', 64), h('span.dim', pct(+num(chance[0])) + ' chance')] : null, p.alt && p.list ? [numBox(p.alt[2], z => p.alt[2] = z, 'Weight', 64), h('span.dim', pct(+num(p.alt[2]) / total) + ' chance')] : null,
       dead ? null : h('button.link', { onclick: swap }, 'Swap'), drop ? h('button.link', { onclick: () => { drop(); again(); } }, 'Remove') : null);
@@ -1214,7 +1271,7 @@ function rForm(row) {
     return h('div.recpart', p.in.length || !outer ? h('div', h('h3', 'Goes in'), p.in.map(line(y, at)), more(y, at, 'in')) : null, p.out.length || !outer ? h('div', h('h3', 'Comes out'), p.out.map(line(y, at)), more(y, at, 'out')) : null, p.set.length ? h('div', h('h3', 'Details'), p.set.map(set)) : null);
   };
   const body = () => { const subs = rSubs(x), nested = subs[0] !== x; return [nested ? part(x, true) : null, ...subs.map(y => part(y, false, nested ? 1 : 0)),
-    dead ? h('p.dim', S.playing ? 'Close Minecraft to change this recipe.' : 'The launcher is busy. Wait a moment to change this recipe.')
+    dead ? h('p.dim', 'The launcher is busy. Wait a moment to change this recipe.')
       : h('div.tools', h('button.btn.small.main', { onclick: async () => { if (JSON.stringify(x) === JSON.stringify(was)) { rEdit = rDraft = null; return draw(); } if (await rSend(row.i, was, x, true)) { toast('Saved.'); draw(); } } }, 'Save'), h('button.btn.small', { onclick: () => { rEdit = rDraft = null; draw(); } }, 'Cancel'),
         cRec.was[row.i] ? h('button.link', { onclick: async () => { if (await rSend(row.i, was, cRec.was[row.i], true)) { toast('Back to HBM\'s version.'); draw(); } } }, 'Use HBM\'s version') : null,
         h('button.link', { style: 'margin-left:auto', onclick: async () => { if (await rSend(row.i, was, null, true)) { toast('Deleted: ' + row.title + '. Press Undo to bring it back.'); draw(); } } }, 'Delete this recipe'))].filter(Boolean); };
@@ -1226,11 +1283,11 @@ function rPage() {
   const l = cRec.rows.filter(r => !r.none && (r.i === rLast || words.every(w => r.low.includes(w)))).sort((a, b) => a.last - b.last || a.i - b.i), n = cRec.rows.filter(r => !r.none).length;
   const f = { path: cRec.path, title: cRec.title };
   const list = h('div', l.slice(0, rMax).map(r => { const on = rEdit === r.i;
-    return h('div', h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { rEdit = on ? null : r.i; rDraft = null; draw(); } }, h('div', h('div.name', r.title, r.tell ? h('span.tell', ' (' + r.tell + ')') : null, cRec.changed.has(r.i) ? h('span.tag', 'Changed') : null),
+    return h('div', h('button.row.fold', { 'aria-expanded': String(on), onclick: () => { rEdit = on ? null : r.i; rDraft = null; draw(); } }, r.pic ? rPic(r.pic) : null, h('div', h('div.name', r.title, r.tell ? h('span.tell', ' (' + r.tell + ')') : null, cRec.changed.has(r.i) ? h('span.tag', 'Changed') : null),
       r.long && r.from ? h('div.sub', 'from ' + r.from) : null)), on ? rForm(r) : null); }));
   const gone = cRec.gone.map(g => [g, g.row]).filter(([, r]) => words.every(w => r.low.includes(w)));
   const back = h('button.btn.small', { id: 'rundo', disabled: dead || !(rUndo.length || rDraft && rDraft.steps.length), title: 'Takes back your last change (Ctrl+Z)', onclick: rBack }, 'Undo');
-  return plate(cRec.title, S.playing ? 'Minecraft is running, so you can look but not change anything.' : plural(n, 'recipe'), [back, h('button.btn.small', { onclick: () => { cRec = rDraft = null; refresh(); } }, 'Back')],
+  return plate(cRec.title, plural(n, 'recipe'), [back, h('button.btn.small', { onclick: () => { cRec = rDraft = null; refresh(); } }, 'Back')],
     h('div.tools', h('input', { id: 'rq', type: 'search', placeholder: 'Find by item, such as thorium', 'aria-label': 'Find a recipe', value: rQ, style: 'flex:1 1 220px', oninput: e => { rQ = e.target.value; rMax = 60; rLast = -1; rEdit = rDraft = null; draw(); } })),
     cRec.back ? h('div.note.recnote', h('span', 'You changed this list, so the game uses yours. When an update changes HBM\'s list, the launcher asks if you want the two put together.'), h('button.link', { disabled: dead, onclick: () => cBack(f) }, 'Undo all my changes')) : null,
     list, l.length > rMax ? h('button.btn', { onclick: () => { rMax += 200; draw(); } }, 'Show more (' + (l.length - rMax) + ' left)') : null, l.length || gone.length ? null : h('p.dim', 'No recipe here uses that.'),
