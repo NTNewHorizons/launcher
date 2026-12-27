@@ -1,3 +1,12 @@
+## 2.1
+- **Vehicle recipes.** Change what Immersive Vehicles cost to make, in Mod config.
+- **HBM recipes** can now swap ingredients and get new ones added.
+- **Your recipes stay.** When an NTNH update changes a recipe you also changed, the launcher asks which one to keep, or merges them.
+- **Copy config for server**, in Share, zips your config for a server you run.
+- **Borderless full screen** in Settings, on Windows.
+- **Uninstaller.** It asks whether to keep your worlds.
+- Mod config opens faster, and its search finds mods by name.
+- Fixed: a server you just added shows whether it is online, and a removed one no longer shows as Rejoin.
 ## 2.0
 - **World backups.** Back up a world with one button in Worlds and servers, and put it back or add it as a copy. Before NTNH updates, your worlds are backed up by themselves.
 - **Low-end PC mode** in Settings turns down what slows older computers the most. Turn it off and your own settings come back.
