@@ -26,22 +26,24 @@ jobs:
           cache: false
       - name: Test
         working-directory: launcher
-        run: go vet . && go test .
+        run: go vet ./... && go test ./...
       - name: Test the Linux version
         working-directory: launcher
-        run: go vet -tags release . && go test -tags release .
+        run: go vet -tags release ./... && go test -tags release ./...
       - name: Build for Windows
         working-directory: launcher
         env:
           GOOS: windows
           GOARCH: amd64
-        run: go build -trimpath -ldflags "-s -w -H=windowsgui" -o "../NTNH Launcher.exe" .
+        run: |
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o "../NTNH Launcher.exe" .
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o ../Uninstall.exe ./uninstall
       - name: Build for Linux
         run: sh build-linux.sh
       - name: Package
         run: |
-          zip NTNH-Launcher-Windows.zip "NTNH Launcher.exe" "Read me.txt"
-          tar czf NTNH_Launcher-Linux.tar.gz ntnh-launcher
+          zip NTNH-Launcher-Windows.zip "NTNH Launcher.exe" Uninstall.exe "Read me.txt"
+          tar czf NTNH_Launcher-Linux.tar.gz ntnh-launcher uninstall
           sha256sum NTNH-Launcher-Windows.zip "NTNH Launcher.exe" NTNH_Launcher-Linux.tar.gz ntnh-launcher
       - uses: actions/upload-artifact@v7
         with:
@@ -72,7 +74,7 @@ jobs:
           cache: false
       - name: Test
         working-directory: launcher
-        run: go vet -tags release . && go test -tags release .
+        run: go vet -tags release ./... && go test -tags release ./...
       - name: Build
         run: |
           sh build-mac.sh
