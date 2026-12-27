@@ -1,3 +1,10 @@
+## 2.2
+- **Item pictures** in recipes and in the item search. They are made the first time you start the game after this update.
+- **NTNHify IV crafting recipes.** One button in Mod config makes every Immersive Vehicles recipe use NTNH parts, with real engine counts. One button undoes it.
+- **Swap everywhere.** Change one ingredient in every vehicle recipe at once.
+- **Mod config works while the game is open.** Changes apply after a game restart.
+- Materials come first when you search for an item.
+- Fixed: some test versions stopped with "No download is known for HBM-NTM".
 ## 2.1
 - **Vehicle recipes.** Change what Immersive Vehicles cost to make, in Mod config.
 - **HBM recipes** can now swap ingredients and get new ones added.

@@ -186,7 +186,8 @@ func (a *App) confSwitch(p string, on bool) error {
 		if err != nil {
 			return err
 		}
-		return a.confWrite(dir+plain, b)
+		return a.confSave(dir+plain, b)
 	}
+	a.forgetOpenEdit(dir + plain)
 	return moveFile(real, a.own("removed", fmt.Sprintf("%d-%s", time.Now().Unix(), plain)))
 }

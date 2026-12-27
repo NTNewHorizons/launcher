@@ -413,6 +413,7 @@ func (a *App) play(ctx context.Context, t *Task, j *Joined) (any, error) {
 		res["note"] = "Modern Java could not be downloaded, so the game starts without it this time."
 	}
 	t.Stage("Starting Minecraft", "", 0)
+	a.settleOpenEdits(true)
 	a.reviewSign() // notes what HBM's lists say now, before the game can write new ones
 	if err := a.prepare(); err != nil {
 		return nil, err

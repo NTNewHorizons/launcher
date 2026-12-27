@@ -519,5 +519,5 @@ func (a *App) recipeSet(p string, i int, was, now json.RawMessage) error {
 			}
 		}
 	}
-	return a.confWrite(real, out)
+	return a.confSave(real, out)
 }

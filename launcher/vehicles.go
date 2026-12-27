@@ -46,6 +46,8 @@ type vehItem struct {
 	repair  [][]string
 	in, out []string // of parts that craft by themselves
 	auto    bool
+	typ     string // what kind of part
+	air     bool   // it flies
 }
 
 type vehPack struct {
@@ -148,7 +150,9 @@ func oneName(l []vehVariant, general, sys string) string {
 
 func parseVehicle(kind, sys string, b []byte) *vehItem {
 	var d struct {
-		General struct {
+		Motorized struct{ IsAircraft bool }
+		Generic   struct{ Type string }
+		General   struct {
 			Name                               string
 			Materials, RepairMaterials         []string
 			MaterialLists, RepairMaterialLists [][]string
@@ -164,7 +168,7 @@ func parseVehicle(kind, sys string, b []byte) *vehItem {
 		return nil
 	}
 	g := &d.General
-	it := &vehItem{Variants: []vehVariant{}, Sys: sys, Kind: vehKinds[kind], Common: g.MaterialLists, repair: g.RepairMaterialLists}
+	it := &vehItem{Variants: []vehVariant{}, Sys: sys, Kind: vehKinds[kind], Common: g.MaterialLists, repair: g.RepairMaterialLists, typ: d.Generic.Type, air: d.Motorized.IsAircraft}
 	if g.Materials != nil {
 		it.Common = [][]string{g.Materials}
 	} else if it.Common == nil {
@@ -492,11 +496,12 @@ var standIns = map[string]string{"minecraft:iron_nugget": "oredict:nuggetIron", 
 	"minecraft:observer": "minecraft:daylight_detector", "minecraft:netherite_ingot": "minecraft:diamond", "minecraft:netherite_block": "minecraft:diamond_block", "minecraft:heart_of_the_sea": "minecraft:nether_star", "minecraft:amethyst_shard": "minecraft:quartz",
 	"minecraft:chain": "minecraft:iron_bars", "minecraft:lantern": "minecraft:redstone_lamp", "minecraft:stonecutter": "minecraft:iron_axe", "minecraft:grindstone": "minecraft:stone_slab", "minecraft:lectern": "minecraft:bookshelf", "minecraft:smooth_stone": "minecraft:stone"}
 
-// ingredient names what a recipe asks for: "mod:item", "mod:item:kind", or "oredict:" and "tags:" for a group of alike items.
-func (b *nameBook) ingredient(s string) string {
+// lookup says what an ingredient is in the list of names: "mod:item", "mod:item:kind", or "oredict:" and "tags:" for a
+// group of alike items. kind is i or o, or nothing for something else.
+func (b *nameBook) lookup(s string) (kind, id, meta string) {
 	p := strings.SplitN(s, ":", 3)
 	if len(p) < 2 {
-		return s
+		return "", s, ""
 	}
 	if p[0] == "oredict" || p[0] == "tags" {
 		id := p[1]
@@ -511,6 +516,28 @@ func (b *nameBook) ingredient(s string) string {
 				}
 			}
 		}
+		return "o", id, ""
+	}
+	if p[0] == "mts" {
+		p[0] = "immersivevehicleslegacy"
+	}
+	id, meta = p[0]+":"+p[1], "0"
+	if len(p) == 3 {
+		meta = p[2]
+	}
+	if x := standIns[id]; x != "" && b.key["i\t"+id+"\t0"] == "" {
+		return b.lookup(x)
+	}
+	return "i", id, meta
+}
+
+// ingredient names what a recipe asks for.
+func (b *nameBook) ingredient(s string) string {
+	kind, id, meta := b.lookup(s)
+	switch kind {
+	case "":
+		return s
+	case "o":
 		if x, ok := strings.CutPrefix(id, "dye"); ok && x != "" {
 			return "Any " + strings.ToLower(human(x)) + " dye"
 		}
@@ -518,16 +545,6 @@ func (b *nameBook) ingredient(s string) string {
 			return "Any wooden " + strings.ToLower(human(x))
 		}
 		return b.of("o", id, "") + " (any mod's)"
-	}
-	if p[0] == "mts" {
-		p[0] = "immersivevehicleslegacy"
-	}
-	id, meta := p[0]+":"+p[1], "0"
-	if len(p) == 3 {
-		meta = p[2]
-	}
-	if x := standIns[id]; x != "" && b.key["i\t"+id+"\t0"] == "" {
-		return b.ingredient(x)
 	}
 	n := b.of("i", id, meta)
 	if meta != "0" && n == b.key["i\t"+id+"\t0"] { // two items by one name
@@ -551,6 +568,39 @@ type vehPick struct {
 	Mod  string `json:"mod"`
 }
 
+// materialForms are what recipes are mostly made from, in the order a search shows them.
+var materialForms = []string{"ingot", "plate", "powder", "dust", "gem", "crystal", "crystals", "nugget", "billet", "wire", "pipe", "shell", "bolt"}
+var rawMaterials = map[string]bool{"minecraft:diamond": true, "minecraft:emerald": true, "minecraft:coal": true, "minecraft:redstone": true, "minecraft:quartz": true, "minecraft:dye:4": true}
+
+// Not things to craft with: pictures of fluids, and what is left in a crucible.
+var standInItem = regexp.MustCompile(`^(hbm:item\.(fluid_icon|scraps|demoshape|achievement_.*)|NotEnoughItems:.*)(:\d+)?$`)
+
+// materialForm is the place in that list, or -1 for anything else.
+func materialForm(p vehPick) int {
+	if rawMaterials[p.ID] {
+		return 0
+	}
+	if strings.HasPrefix(p.ID, "hbm:item.circuit:") {
+		return len(materialForms)
+	}
+	n, _, _ := strings.Cut(strings.ToLower(p.Name), " (")
+	if strings.HasPrefix(n, "block of ") {
+		return len(materialForms)
+	}
+	w := strings.Fields(n)
+	if len(w) < 2 {
+		return -1
+	}
+	return slices.Index(materialForms, w[len(w)-1])
+}
+
+func fromHBM(id string) int {
+	if strings.HasPrefix(id, "hbm:") {
+		return 1
+	}
+	return 0
+}
+
 // findIngredient looks up what can go into a recipe by name or ID. kind is f for fluids, m for molten materials, i for
 // single items, and anything else for items and groups of alike ones.
 func (a *App) findIngredient(q, kind string) []vehPick {
@@ -562,7 +612,7 @@ func (a *App) findIngredient(q, kind string) []vehPick {
 	n := a.names()
 	type hit struct {
 		vehPick
-		rank int
+		group, rank, form int
 	}
 	var l []hit
 	for k, name := range n.key {
@@ -606,10 +656,21 @@ func (a *App) findIngredient(q, kind string) []vehPick {
 		default:
 			h.rank += 30
 		}
+		h.form = materialForm(h.vehPick)
+		switch {
+		case kind == "f" || kind == "m":
+		case standInItem.MatchString(h.ID):
+			h.group = 3
+		case x == whole:
+		case h.form >= 0:
+			h.group = 1
+		default:
+			h.group = 2
+		}
 		l = append(l, h)
 	}
 	sort.Slice(l, func(i, j int) bool {
-		return cmp.Or(l[i].rank-l[j].rank, len(l[i].Name)-len(l[j].Name), strings.Compare(l[i].Name+l[i].ID, l[j].Name+l[j].ID)) < 0
+		return cmp.Or(l[i].group-l[j].group, l[i].rank/10-l[j].rank/10, l[i].form-l[j].form, l[i].rank-l[j].rank, fromHBM(l[j].ID)-fromHBM(l[i].ID), len(l[i].Name)-len(l[j].Name), strings.Compare(l[i].Name+l[i].ID, l[j].Name+l[j].ID)) < 0
 	})
 	for _, h := range l[:min(len(l), 40)] {
 		out = append(out, h.vehPick)
@@ -621,16 +682,17 @@ var goodIngredient = regexp.MustCompile(`^[^:\s"\\]+:[^:\s"\\]+(:\d{1,5})?:[1-9]
 
 // vehicleSet saves the player's recipe of one item. No common list means back to the pack's version.
 func (a *App) vehicleSet(pack, sys string, common [][]string, extra map[string][][]string) error {
-	all := a.vehiclePacks()
+	return a.vehiclesSet([]vehRecipe{{pack, sys, common, extra}})
+}
+
+// vehiclePut puts one recipe into mine, without saving it.
+func vehiclePut(all []*vehItem, mine, packs vehEdits, r vehRecipe) error {
+	pack, sys, common, extra := r.Pack, r.Sys, r.Common, r.Extra
 	i := slices.IndexFunc(all, func(x *vehItem) bool { return x.Pack == pack && x.Sys == sys })
 	if i < 0 {
 		return errors.New("That is not in the vehicle packs any more.")
 	}
 	raw := all[i]
-	mine, packs, err := a.vehEdits()
-	if err != nil {
-		return err
-	}
 	now := raw.laid(packs[pack][sys])
 	def := *now
 	if common != nil {
@@ -723,6 +785,10 @@ func (a *App) vehicleSet(pack, sys string, common [][]string, extra map[string][
 		mine[pack] = map[string]vehEntry{}
 	}
 	mine[pack][sys] = own
+	return nil
+}
+
+func (a *App) vehFinish(all []*vehItem, mine, packs vehEdits) error {
 	// The mod's own export lists every recipe. Those that nobody changed go, so that they follow the pack's updates.
 	for _, it := range all {
 		if e := mine[it.Pack][it.Sys]; e != nil && packs[it.Pack][it.Sys] == nil && it.laid(e).sameRecipe(it) {
@@ -809,9 +875,9 @@ func (a *App) vehWrite(m vehEdits) error {
 			return err
 		}
 		c, _ = setKeys(vehConf, c, map[string]string{vehDump: "false"})
-		if err := a.confWrite(vehConf, c); err != nil {
+		if err := a.confSave(vehConf, c); err != nil {
 			return err
 		}
 	}
-	return a.confWrite(vehFile, append(nice.Bytes(), '\n'))
+	return a.confSave(vehFile, append(nice.Bytes(), '\n'))
 }

@@ -18,3 +18,24 @@ func TestMeta(t *testing.T) {
 		}
 	}
 }
+
+func TestBigSource(t *testing.T) {
+	const sum = "a243d9aa305603826a15e88087013533dd20c6c7cf4a2ede7c30dbd753130fae"
+	stub := []byte("version https://git-lfs.github.com/spec/v1\noid sha256:" + sum + "\nsize 146343675\n")
+	const p = "mods/HBM-NTM-[1.0.27_X5919_NTNH].jar"
+	media := "https://media.githubusercontent.com/media/NTNewHorizons/NTNH/abc/mods/HBM-NTM-%5B1.0.27_X5919_NTNH%5D.jar"
+	if s := bigSource("abc", p, stub, nil); s == nil || s.URL != media || s.SHA256 != sum {
+		t.Errorf("not in the list: %+v", s)
+	}
+	listed := &Source{Path: p, URL: "https://github.com/x/y.jar", SHA256: sum}
+	if s := bigSource("abc", p, stub, listed); s != listed {
+		t.Errorf("in the list: %+v", s)
+	}
+	listed.SHA256 = "00"
+	if s := bigSource("abc", p, stub, listed); s.URL != media || s.SHA256 != sum || listed.SHA256 != "00" {
+		t.Errorf("the list is behind: %+v", s)
+	}
+	if bigSource("abc", p, []byte("PK"), nil) != nil {
+		t.Error("made up a source")
+	}
+}

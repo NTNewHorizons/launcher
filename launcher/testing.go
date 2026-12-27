@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -271,6 +272,27 @@ var notGame = regexp.MustCompile(`^(\.git[^/]*(/.*)?|\.packwizignore|(dev|server
 // Files kept in GitHub's large file storage are stubs in the repository.
 var bigFile = regexp.MustCompile(`^mods/HBM-[^/]*\.jar$`)
 
+var bigStub = regexp.MustCompile(`^version https://git-lfs\S*\s(?s:.*)\boid sha256:([0-9a-f]{64})\s`)
+
+// bigSource says where to get a file that is kept there. stub is what the repository has in its place. The list of the
+// mods is only used when it is about this very file, since a test version can have a newer one than the list.
+func bigSource(commit, p string, stub []byte, listed *Source) *Source {
+	m := bigStub.FindSubmatch(stub)
+	if m == nil {
+		return listed
+	}
+	sum := string(m[1])
+	if listed != nil && strings.EqualFold(listed.SHA256, sum) && hostAllowed(listed.URL) {
+		return listed
+	}
+	s := &Source{Path: p, Side: "both"}
+	if listed != nil {
+		*s = *listed
+	}
+	s.SHA256, s.URL = sum, "https://media.githubusercontent.com/media/"+packRepo+"/"+commit+"/"+(&url.URL{Path: p}).EscapedPath()
+	return s
+}
+
 type gitFile struct {
 	ID  string  `json:"id"`
 	Sum FileSum `json:"sum"`
@@ -352,8 +374,26 @@ func (a *App) openTest(ctx context.Context, t *Task, rel *Release) (*pack, error
 		}
 		lower[low], want[p] = p, id
 	}
-	for p := range want {
+	var stubs []string
+	for p, id := range want {
 		paths = append(paths, p)
+		if bigFile.MatchString(p) {
+			stubs = append(stubs, id)
+		}
+	}
+	if len(stubs) > 0 {
+		if _, err := gitFetch(ctx, stubs, nil, dir, nil); err != nil {
+			return nil, err
+		}
+	}
+	bigs := map[string]*Source{}
+	for _, p := range paths {
+		if bigFile.MatchString(p) {
+			b, _ := os.ReadFile(store(want[p]))
+			if s := bigSource(rel.Commit, p, b, pk.sources[p]); s != nil {
+				bigs[p] = s
+			}
+		}
 	}
 
 	// Look for each new file on this computer first: here, then in the regular copy.
@@ -375,7 +415,7 @@ func (a *App) openTest(ctx context.Context, t *Task, rel *Release) (*pack, error
 	find := func(p string) (FileSum, string, bool) {
 		id := want[p]
 		if bigFile.MatchString(p) {
-			s := pk.sources[p]
+			s := bigs[p]
 			if s == nil {
 				return FileSum{}, "", false
 			}
@@ -426,8 +466,8 @@ func (a *App) openTest(ctx context.Context, t *Task, rel *Release) (*pack, error
 			id := want[p]
 			switch {
 			case bigFile.MatchString(p):
-				s := pk.sources[p]
-				if s == nil || !hostAllowed(s.URL) {
+				s := bigs[p]
+				if s == nil {
 					return errors.New("no download is known for " + prettyStem(p))
 				}
 				if err := download(ctx, s.URL, store(id+".big"), add); err != nil {
