@@ -18,7 +18,7 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.multiplayer.ServerData;
 
 /** Opens the world or server that was clicked in the NTNH Launcher, once the main menu is up. */
-@Mod(modid = "ntnhquickjoin", name = "NTNH Quick Join", version = "1.3", acceptableRemoteVersions = "*")
+@Mod(modid = "ntnhquickjoin", name = "NTNH Quick Join", version = "1.4", acceptableRemoteVersions = "*")
 public class QuickJoin {
     private File file;
     private int menuTicks;
@@ -47,6 +47,7 @@ public class QuickJoin {
         if (mc.field_71441_e != null) { stop(); return; }
         if (!isMenu(mc.field_71462_r)) { menuTicks = 0; return; }
         if (++menuTicks < 10) return;
+        Recipes.write(mc.field_71412_D);
         Names.write(mc.field_71412_D, mc.func_135016_M().func_135041_c().func_135034_a());
         if (!file.isFile()) { stop(); return; }
         try {

@@ -281,6 +281,9 @@ func (a *App) routes(m map[string]apiFunc) {
 			engine, game = running(root)
 		}
 		out["engine"], out["playing"] = engine, game
+		if root != "" && !a.busy() {
+			out["review"], out["borderless"] = a.reviewSign(), a.borderless()
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		out["testing"], out["testAt"] = a.test, a.st.TestAt
@@ -301,6 +304,9 @@ func (a *App) routes(m map[string]apiFunc) {
 			out["news"] = string(b)
 		}
 		go a.windowShown()
+		if a.installed() { // the first look through every config file and mod takes a while on a slow disk
+			go a.confGroups()
+		}
 		if pendingFile != "" {
 			if b, err := os.ReadFile(pendingFile); err == nil && len(b) < 256<<20 {
 				if s, err := openSetup(b); err == nil {
@@ -465,6 +471,7 @@ func (a *App) routes(m map[string]apiFunc) {
 				return nil, err
 			}
 			settleIn(a.root, q.Shortcut)
+			bringUninstaller(a.root)
 			return res, nil
 		})
 	}
@@ -702,6 +709,9 @@ func (a *App) routes(m map[string]apiFunc) {
 			}
 		}
 		a.st.Servers = l
+		if j := a.st.Last; j != nil && j.Kind == "server" && strings.EqualFold(j.ID, s.Addr) { // nothing to rejoin
+			a.st.Last = nil
+		}
 		return nil, a.save()
 	}
 	m["play"] = func(r *http.Request, in func(any) error) (any, error) {
@@ -809,6 +819,26 @@ func (a *App) routes(m map[string]apiFunc) {
 		}
 		reveal(p)
 		return map[string]string{"path": p}, nil
+	}
+	m["share/server"] = func(r *http.Request, in func(any) error) (any, error) {
+		if err := idle(); err != nil {
+			return nil, err
+		}
+		c, err := a.serverZip(filepath.Join(downloads(), "NTNH config for server.zip"))
+		if err == nil {
+			reveal(c.Path)
+		}
+		return c, err
+	}
+	m["borderless"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct{ On bool }
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := idle(); err != nil {
+			return nil, err
+		}
+		return nil, a.setBorderless(q.On)
 	}
 	m["share/open"] = func(r *http.Request, in func(any) error) (any, error) {
 		b, err := io.ReadAll(io.LimitReader(r.Body, 256<<20))

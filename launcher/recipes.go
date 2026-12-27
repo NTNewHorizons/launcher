@@ -212,6 +212,33 @@ func recipeSpans(b []byte) (l []recipeSpan, open, shut int, err error) {
 	return nil, 0, 0, bad
 }
 
+// recipeLines writes one recipe per line, each the way one of the files it came from spells it. Merging sorts what is
+// inside a recipe, and then it would no longer look like HBM's.
+func recipeLines(b []byte, from ...[]byte) []byte {
+	l, open, shut, err := recipeSpans(b)
+	if err != nil || len(l) == 0 {
+		return b
+	}
+	spelled := map[string]string{}
+	for _, f := range from {
+		fl, _, _, _ := recipeSpans(f)
+		for _, s := range fl {
+			if k := rawJSON(parseJSON(f[s.from:s.to]), ""); spelled[k] == "" {
+				spelled[k] = compact(f[s.from:s.to])
+			}
+		}
+	}
+	var parts []string
+	for _, s := range l {
+		x := spelled[rawJSON(parseJSON(b[s.from:s.to]), "")]
+		if x == "" {
+			x = compact(b[s.from:s.to])
+		}
+		parts = append(parts, x)
+	}
+	return slices.Concat(b[:open], []byte("\n    "+strings.Join(parts, ",\n    ")+"\n  "), b[shut:])
+}
+
 func compact(b []byte) string {
 	var o bytes.Buffer
 	if json.Compact(&o, b) != nil {
@@ -399,25 +426,29 @@ func (a *App) recipes(p string) (*recipeBook, error) {
 	}
 	o.WriteByte(']')
 	r.Recipes = o.Bytes()
-	n := a.names()
+	a.names().inText(words, r.Names)
+	return r, nil
+}
+
+// inText names every item, fluid and material that a recipe file mentions.
+func (n *nameBook) inText(words []byte, out map[string]string) {
 	for _, m := range usedItem.FindAllSubmatch(words, -1) {
 		meta := string(m[3])
 		if meta == "" || len(m[4]) > 0 { // 1.0 is a chance
 			meta = "0"
 		}
-		r.Names["i\t"+string(m[1])+"\t"+meta] = n.of("i", string(m[1]), meta)
+		out["i\t"+string(m[1])+"\t"+meta] = n.of("i", string(m[1]), meta)
 	}
 	for _, m := range usedWord.FindAllSubmatch(words, -1) {
 		w := string(m[1])
 		for _, k := range []string{"o", "f", "m", "r"} {
 			if x := n.key[k+"\t"+w+"\t"]; x != "" {
-				r.Names[k+"\t"+w] = x
+				out[k+"\t"+w] = x
 			} else if k == "o" {
-				r.Names["o\t"+w] = n.of("o", w, "")
+				out["o\t"+w] = n.of("o", w, "")
 			}
 		}
 	}
-	return r, nil
 }
 
 // recipeSet replaces entry i, removes it (now empty) or puts a new one there (was empty). The first change makes the player's own list.

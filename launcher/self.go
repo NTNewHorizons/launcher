@@ -158,6 +158,14 @@ func (a *App) updateSelf(ctx context.Context, t *Task) (any, error) {
 			logf("installed launcher: %v", err)
 		}
 	}
+	if u := uninstaller(); u != "" && a.installed() {
+		if f := filepath.Join(dir, u); takeOut(pack, u, f) == nil {
+			if err := copyFile(f, filepath.Join(a.now().root, u)); err != nil {
+				logf("uninstaller: %v", err)
+			}
+			os.Chmod(filepath.Join(a.now().root, u), 0o755)
+		}
+	}
 	logf("updated to launcher %s", n.Version)
 	time.AfterFunc(300*time.Millisecond, a.win.close)
 	time.AfterFunc(6*time.Second, func() { os.Exit(0) })
@@ -276,6 +284,35 @@ func putLauncher(from, to string) (back func(), err error) {
 	return back, nil
 }
 
+// uninstaller is the program that comes with the launcher in each download, and belongs in the install folder.
+func uninstaller() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "Uninstall.exe"
+	case "darwin":
+		return "" // an app of its own, which stays where the player puts it
+	}
+	return "uninstall"
+}
+
+// bringUninstaller copies the one next to this launcher into the install folder.
+func bringUninstaller(root string) {
+	exe, err := os.Executable()
+	n := uninstaller()
+	if err != nil || n == "" {
+		return
+	}
+	from, to := filepath.Join(filepath.Dir(exe), n), filepath.Join(root, n)
+	if !exists(from) || sameFile(from, to) {
+		return
+	}
+	if err := copyFile(from, to); err != nil {
+		logf("uninstaller: %v", err)
+		return
+	}
+	os.Chmod(to, 0o755)
+}
+
 func sameFile(a, b string) bool {
 	x, e1 := os.Stat(a)
 	y, e2 := os.Stat(b)
@@ -340,6 +377,7 @@ func (a *App) windowShown() {
 			if _, err := putLauncher(exe, to); err != nil {
 				logf("installed launcher: %v", err)
 			}
+			bringUninstaller(a.now().root)
 		}
 		for _, p := range []string{exe, to} {
 			if p == "" {

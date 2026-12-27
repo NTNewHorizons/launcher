@@ -22,13 +22,13 @@ Get the file for your system from the [Releases page](https://github.com/NTNewHo
 
 Sign in with a Microsoft account that owns Minecraft: Java Edition, or add an offline account. Servers in online mode only let Microsoft accounts in.
 
-To remove it on Windows, delete the `NTNH Launcher` folder (your worlds are in it!), its shortcuts, and `%LOCALAPPDATA%\NTNH Launcher Data`.
+To remove it, run `Uninstall.exe` on Windows, `./uninstall` on Linux or `Uninstall NTNH.app` on a Mac. It comes with the download, and on Windows and Linux it is also in the install folder. It asks whether to keep your worlds.
 
 ## Building
 
 Install [Go](https://go.dev/dl/) 1.27 or newer, then run `build.bat` on Windows, `sh build-linux.sh` for Linux, or `sh build-mac.sh` on a Mac.
 
-The code is in `launcher`, its page is in `launcher/ui`, and the small helper mod is in `quickjoin`. Run the tests with `go test .` in `launcher`.
+The code is in `launcher`, its page is in `launcher/ui`, and the small helper mod is in `quickjoin`. The uninstaller is in `launcher/uninstall`. Run the tests with `go test ./...` in `launcher`.
 
 **New launcher version:** change the number in `launcher/state.go`, `launcher/app.manifest` and `Read me.txt`, then remake the resource file with [rsrc](https://github.com/akavel/rsrc):
 
@@ -57,7 +57,7 @@ Freesm Launcher itself connects to Microsoft for sign-in, and to Mojang, Forge a
 
 ## Code signing policy
 
-Releases are not signed yet. We plan to apply to the SignPath Foundation's program for open source projects.
+Releases are not signed yet. We have applied to the SignPath Foundation's program for open source projects and are waiting for their answer.
 
 Releases are built on GitHub from this repository by `.github/workflows/build.yml`, and each one is approved by hand before it is signed. Committers, reviewers and approvers are the members of the NTNewHorizons organization with write access here.
 

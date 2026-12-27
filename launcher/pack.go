@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -505,6 +506,7 @@ func (a *App) installPack(ctx context.Context, t *Task, rel *Release) (*updateRe
 	}
 
 	// Carry the player's own config tweaks into the new files.
+	os.RemoveAll(a.own("review.new"))
 	for _, m := range merges {
 		mine, e1 := os.ReadFile(a.disk(m.p))
 		base, e2 := a.pristine(m.p)
@@ -512,7 +514,11 @@ func (a *App) installPack(ctx context.Context, t *Task, rel *Release) (*updateRe
 		if e1 != nil || e2 != nil || e3 != nil {
 			continue
 		}
-		out, n := mergeConfig(m.p, base, mine, theirs)
+		var both []change3
+		out, n := mergePick(m.p, base, mine, theirs, counted(nil, &both))
+		if len(both) > 0 && m.p != vehFile { // those are compared together with the recipes inside the vehicle packs
+			a.noteReview(m.p, base, mine, theirs)
+		}
 		if n > 0 {
 			mp := filepath.Join(a.own("staging", "merged"), filepath.FromSlash(m.p))
 			if err := os.MkdirAll(filepath.Dir(mp), 0o755); err != nil {
@@ -564,6 +570,7 @@ func (a *App) installPack(ctx context.Context, t *Task, rel *Release) (*updateRe
 	if fresh {
 		label = ""
 	}
+	before := a.st.PackVersion
 	err = a.commit(label, changes, t, func() {
 		a.st.PackVersion, a.st.Commit, a.st.TestAt = rel.Version, rel.Commit, rel.At
 		a.st.TestRef, a.st.TestName = "", ""
@@ -579,6 +586,10 @@ func (a *App) installPack(ctx context.Context, t *Task, rel *Release) (*updateRe
 	})
 	if err != nil {
 		return nil, err
+	}
+	if exists(a.own("review.new")) || before != rel.Version {
+		os.RemoveAll(a.own("review"))
+		os.Rename(a.own("review.new"), a.own("review"))
 	}
 	os.RemoveAll(a.own("pristine.old"))
 	os.Rename(a.own("pristine"), a.own("pristine.old"))
@@ -602,6 +613,12 @@ func (a *App) installPack(ctx context.Context, t *Task, rel *Release) (*updateRe
 		}
 	}
 	a.saveModInfo()
+	if own := a.ownLists(); len(own) > 0 && slices.ContainsFunc(rep.ModsChanged, func(n string) bool {
+		n = strings.ToLower(n)
+		return strings.Contains(n, "hbm") || strings.Contains(n, "nuclear tech mod")
+	}) {
+		rep.Notes = append(rep.Notes, "HBM was updated, and you have recipes of your own for: "+strings.Join(own, ", ")+". Once the game has started with the new version, the launcher compares them with HBM's and asks you about anything that changed.")
+	}
 	for _, l := range [][]string{rep.ModsNew, rep.ModsChanged, rep.ModsGone, rep.StillOff, rep.KeptMods, rep.KeptConfig} {
 		sort.Slice(l, func(i, j int) bool { return strings.ToLower(l[i]) < strings.ToLower(l[j]) })
 	}
@@ -864,6 +881,7 @@ func (a *App) undo() error {
 	if err := a.rollback(a.own("undo"), &j); err != nil {
 		return err
 	}
+	os.RemoveAll(a.own("review"))
 	a.st = j.State
 	a.st.Settings, a.st.Servers, a.st.Last, a.st.Undo = keep.Settings, keep.Servers, keep.Last, nil
 	a.st.WorldsOf, a.st.WorldsSeen, a.st.Low = keep.WorldsOf, keep.WorldsSeen, keep.Low

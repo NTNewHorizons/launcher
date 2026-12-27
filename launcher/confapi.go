@@ -62,6 +62,41 @@ func confAPI(a *App, m map[string]apiFunc, idle func() error) {
 		}
 		return a.recipes(q.Path)
 	}
+	m["conf/reviews"] = func(r *http.Request, in func(any) error) (any, error) { return a.reviews(), nil }
+	m["conf/review"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Path, Sum, How string
+			Take           map[int]bool
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(map[bool]string{true: vehFile, false: q.Path}[q.Path == vehReview]); err != nil {
+			return nil, err
+		}
+		return nil, a.decide(q.Path, q.Sum, q.How, q.Take)
+	}
+	m["conf/vehicles"] = func(r *http.Request, in func(any) error) (any, error) { return a.vehicles() }
+	m["conf/ingredient"] = func(r *http.Request, in func(any) error) (any, error) {
+		return a.findIngredient(r.URL.Query().Get("q"), r.URL.Query().Get("kind")), nil
+	}
+	m["conf/vehicle"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Pack, Sys string
+			Common    [][]string
+			Extra     map[string][][]string
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if err := confFree(vehFile); err != nil {
+			return nil, err
+		}
+		if err := a.vehicleSet(q.Pack, q.Sys, q.Common, q.Extra); err != nil {
+			return nil, err
+		}
+		return a.vehicles()
+	}
 	m["conf/switch"] = func(r *http.Request, in func(any) error) (any, error) {
 		var q struct {
 			Path string
