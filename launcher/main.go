@@ -296,7 +296,7 @@ func (a *App) routes(m map[string]apiFunc) {
 		out["beta"] = a.onBeta()
 		out["installed"], out["root"], out["version"] = a.installed() || a.test, a.root, a.st.PackVersion
 		out["settings"], out["last"], out["undo"], out["low"] = a.st.Settings, a.st.Last, a.st.Undo, a.st.Low != nil
-		out["note"] = a.drop.last()
+		out["note"], out["javaArgs"] = a.drop.last(), strings.Join(a.ownArgs(), " ")
 		p := a.player()
 		out["player"], out["playerOffline"], out["accounts"], out["crash"] = p.name, p.offline, a.shownAccounts(), a.crash
 		return out, nil
@@ -457,7 +457,7 @@ func (a *App) routes(m map[string]apiFunc) {
 			if err := a.ensureEngine(ctx, t); err != nil {
 				return nil, fmt.Errorf("the pack is installed, but: %w", err)
 			}
-			if err := a.ensureJava(ctx, t, "8"); err != nil {
+			if err := a.ensureOldJava(ctx, t); err != nil {
 				return nil, fmt.Errorf("the pack is installed, but: %w", err)
 			}
 			if setup != nil {
@@ -786,7 +786,52 @@ func (a *App) routes(m map[string]apiFunc) {
 		if strings.ContainsAny(s.ExtraJavaArgs, "\r\n") {
 			return nil, errors.New("Java arguments must be on one line.")
 		}
+		o := a.st.Settings
+		s.ModernJava, s.ModernPath, s.JavaPath = o.ModernJava, o.ModernPath, o.JavaPath // "java" checks these
 		a.st.Settings = s
+		return nil, a.save()
+	}
+	// Version picks a Java to download for LWJGL3ify. Path is the player's own Java, empty for the launcher's.
+	m["java"] = func(r *http.Request, in func(any) error) (any, error) {
+		var q struct {
+			Modern, Pick  bool
+			Version, Path string
+		}
+		if err := in(&q); err != nil {
+			return nil, err
+		}
+		if q.Version == "8" || q.Version != "" && javaBuilds[q.Version].url == "" {
+			return nil, errors.New("Unknown Java version.")
+		}
+		if q.Pick {
+			p, err := pickFolder(a, "Where is Java installed?")
+			if err != nil {
+				logf("java folder: %v", err)
+				return nil, errors.New("The folder window could not be opened. Paste the path instead.")
+			}
+			if p == "" { // closed without picking
+				return nil, nil
+			}
+			q.Path = p
+		}
+		if q.Path = strings.TrimSpace(q.Path); q.Path != "" {
+			p, err := pickJava(q.Path, q.Modern)
+			if err != nil {
+				return nil, err
+			}
+			q.Path = p
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		s := &a.st.Settings
+		switch {
+		case q.Version != "":
+			s.ModernJava, s.ModernPath = q.Version, ""
+		case q.Modern:
+			s.ModernPath = q.Path
+		default:
+			s.JavaPath = q.Path
+		}
 		return nil, a.save()
 	}
 	m["share/make"] = func(r *http.Request, in func(any) error) (any, error) {

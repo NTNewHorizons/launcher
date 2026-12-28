@@ -44,3 +44,40 @@ func TestEndGame(t *testing.T) {
 		t.Fatal("ended the wrong one", gameRunning(mine), gameRunning(other))
 	}
 }
+
+// The player's own Java is outside the install, so it only counts while it works in the game's folder.
+func TestOwnJavaGame(t *testing.T) {
+	me, _ := os.Executable()
+	root, elsewhere := t.TempDir(), t.TempDir()
+	exe := filepath.Join(elsewhere, "bin", "javaw.exe")
+	if err := copyFile(me, exe); err != nil {
+		t.Fatal(err)
+	}
+	game := filepath.Join(root, "instances", "NTNH", ".minecraft")
+	os.MkdirAll(game, 0o755)
+	run := func(dir string) *exec.Cmd {
+		c := exec.Command(exe, "-test.run", "TestSleeper")
+		c.Dir, c.Env = dir, append(os.Environ(), "NTNH_SLEEP=1")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	other := run(elsewhere)
+	defer func() { other.Process.Kill(); other.Wait() }()
+	time.Sleep(time.Second)
+	if gameRunning(root) {
+		t.Fatal("another program with the same Java was taken for the game")
+	}
+	mine := run(game)
+	defer mine.Process.Kill()
+	time.Sleep(time.Second)
+	if !gameRunning(root) || gameSince(root).IsZero() {
+		t.Fatal("the game was not seen")
+	}
+	endGame(root)
+	mine.Wait()
+	if gameRunning(root) || cwdOf(uint32(other.Process.Pid)) == "" {
+		t.Fatal("ended the wrong one")
+	}
+}

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Modern Java: the mod LWJGL3ify runs the game on Java 21, which is smoother. The launcher brings the version that
+// Modern Java: the mod LWJGL3ify runs the game on a newer Java, which is smoother. The launcher brings the version that
 // was played with NTNH, and Settings can turn it off.
 var modernMod = Source{
 	Path:   "mods/lwjgl3ify-3.1.3.jar",
@@ -99,7 +99,7 @@ func (a *App) readyModern(ctx context.Context, t *Task) error {
 	if err := a.ensureModern(ctx, t); err != nil || !a.modernJava() {
 		return err
 	}
-	err := a.ensureJava(ctx, t, "21")
+	err := a.ensureModernJava(ctx, t)
 	if err != nil {
 		on, _ := a.modernFiles()
 		for _, p := range on {

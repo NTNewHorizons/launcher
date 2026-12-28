@@ -189,6 +189,7 @@ func (a *App) javaExe(v string) string {
 var javaBuilds = map[string]struct{ url, sum string }{
 	"8":  {"https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_windows_hotspot_8u514b01.zip", "24c1162da5716dc261a57544a9a97ab302f5b3bd425ebea68769a39a29af3efe"},
 	"21": {"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip", "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1"},
+	"25": {"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip", "3260a1b9899f30ac80d737daafc053042c525249f52d066101fbf81d78d73f25"},
 }
 
 func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
@@ -219,7 +220,7 @@ func (a *App) ensureJava(ctx context.Context, t *Task, v string) error {
 	return unpack(tmp, filepath.Join(a.root, "java", v), "bin/"+javaFile)
 }
 
-// modernJava tells whether lwjgl3ify is on, which moves the game to Java 21.
+// modernJava tells whether lwjgl3ify is on, which moves the game to a newer Java.
 func (a *App) modernJava() bool {
 	for p, on := range a.scan() {
 		if on && isModern(p) {
@@ -279,8 +280,6 @@ func iniQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-const javaArgs = "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:MaxGCPauseMillis=100 -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=50 -XX:G1HeapRegionSize=16M -Dfml.readTimeout=180 -Dfml.loginTimeout=180"
-
 // prepare writes everything the engine needs to know about the game.
 func (a *App) prepare() error {
 	theme := filepath.Join(a.root, "themes", "ntnh")
@@ -315,20 +314,19 @@ func (a *App) prepare() error {
 	}
 	inst := filepath.Dir(a.game())
 	ram := a.st.Settings.RAM
-	args := javaArgs
-	if x := strings.TrimSpace(a.st.Settings.ExtraJavaArgs); x != "" {
-		args += " " + x
-	}
+	extra := splitArgs(a.st.Settings.ExtraJavaArgs)
+	args := oldArgs(extra)
 	modern := a.modernJava()
 	outer := ram
 	if modern {
 		outer = 1024 // the first Java only starts the second one
+		args = starterArgs(extra)
 	}
 	slash := func(p string) string { return filepath.ToSlash(p) }
 	if err := setINI(filepath.Join(inst, "instance.cfg"), map[string]string{
 		"InstanceType": "OneSix", "name": strings.ReplaceAll(a.instance(), "-", " "), "OverrideMemory": "true", "MinMemAlloc": "512", "MaxMemAlloc": fmt.Sprint(outer),
-		"LowMemWarning": "false", "OverrideJavaLocation": "true", "JavaPath": slash(a.javaExe("8")), "IgnoreJavaCompatibility": "true",
-		"OverrideJavaArgs": "true", "JvmArgs": iniQuote(args),
+		"LowMemWarning": "false", "OverrideJavaLocation": "true", "JavaPath": slash(a.oldJava()), "IgnoreJavaCompatibility": "true",
+		"OverrideJavaArgs": "true", "JvmArgs": iniQuote(joinArgs(args)),
 		"UseOptimizedJvmArgs": "false", "GarbageCollectorPreset": "None", // else it adds its own after ours
 	}, map[string]string{"ConfigVersion": "1.3", "iconKey": "default"}); err != nil {
 		return err
@@ -345,12 +343,14 @@ func (a *App) prepare() error {
 		cfg := map[string]any{}
 		p := a.disk("config/lwjgl3ify-relauncher.json")
 		readJSON(p, &cfg)
-		for k, v := range map[string]any{"minMemoryMB": 1024, "garbageCollector": "G1GC", "customOptions": []string{}, "allowDebugger": false, "waitForDebugger": false} {
+		for k, v := range map[string]any{"minMemoryMB": 1024, "allowDebugger": false, "waitForDebugger": false} {
 			if _, ok := cfg[k]; !ok {
 				cfg[k] = v
 			}
 		}
-		cfg["javaInstallationsCache"] = []string{a.javaExe("21")}
+		cfg["garbageCollector"] = "Custom" // the options below name it
+		cfg["customOptions"] = modernArgs(a.modernMajor(), extra)
+		cfg["javaInstallationsCache"] = []string{a.modernExe()}
 		cfg["javaInstallation"] = 0
 		cfg["maxMemoryMB"] = ram
 		cfg["hideSettingsOnLaunch"] = true
@@ -401,7 +401,10 @@ func (a *App) play(ctx context.Context, t *Task, j *Joined) (any, error) {
 	if err := a.ensureEngine(ctx, t); err != nil {
 		return nil, err
 	}
-	if err := a.ensureJava(ctx, t, "8"); err != nil {
+	if err := a.checkPicked(); err != nil {
+		return nil, err
+	}
+	if err := a.ensureOldJava(ctx, t); err != nil {
 		return nil, err
 	}
 	res := map[string]any{"report": newTest}

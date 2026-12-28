@@ -271,7 +271,7 @@ func gameRunning(root string) bool {
 	return g
 }
 
-// running looks for the engine and for a Java started from this install.
+// running looks for the engine and for the game of this install.
 func running(root string) (engine, game bool) {
 	c := &procCache
 	c.mu.Lock()
@@ -301,12 +301,13 @@ func running(root string) (engine, game bool) {
 		l := uint32(len(buf))
 		err = windows.QueryFullProcessImageName(h, 0, &buf[0], &l)
 		windows.CloseHandle(h)
-		if err == nil && strings.HasPrefix(strings.ToLower(windows.UTF16ToString(buf[:l])), pre) {
-			if isEngine(n) {
-				engine = true
-			} else {
-				game = true
-			}
+		if err != nil {
+			continue
+		}
+		if p := windows.UTF16ToString(buf[:l]); !isEngine(n) {
+			game = game || isGame(root, e.ProcessID, p)
+		} else if strings.HasPrefix(strings.ToLower(p), pre) {
+			engine = true
 		}
 	}
 	return
@@ -353,7 +354,7 @@ func endEngine(root string) {
 
 var enumWindows struct {
 	mu    sync.Mutex
-	match func(path string) bool
+	match func(pid uint32, path string) bool
 	found bool
 	once  sync.Once
 	cb    uintptr
@@ -361,20 +362,58 @@ var enumWindows struct {
 
 // engineWindow tells whether the engine from this install shows a window.
 func engineWindow(root string) bool {
-	return windowOf(func(p string) bool { return engineOf(root, p) })
+	return windowOf(func(_ uint32, p string) bool { return engineOf(root, p) })
 }
 
-func isGame(root, exe string) bool {
+// isGame knows a Java from this install by its path, and the player's own Java by the folder it works in.
+func isGame(root string, pid uint32, exe string) bool {
 	exe = strings.ToLower(exe)
-	return strings.HasPrefix(exe, strings.ToLower(root)+`\`) && (strings.HasSuffix(exe, `\java.exe`) || strings.HasSuffix(exe, `\javaw.exe`))
+	if !strings.HasSuffix(exe, `\java.exe`) && !strings.HasSuffix(exe, `\javaw.exe`) {
+		return false
+	}
+	if strings.HasPrefix(exe, strings.ToLower(root)+`\`) {
+		return true
+	}
+	d := cwdOf(pid)
+	return d != "" && inside(d, filepath.Join(root, "instances"))
+}
+
+// cwdOf reads the folder a program works in from its memory, because Windows has no other way to ask.
+func cwdOf(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	// Addresses in the other program stay plain numbers: as pointers they could upset Go's garbage collector.
+	var info [6]uintptr // PROCESS_BASIC_INFORMATION, the second is the PEB
+	if windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil || info[1] == 0 {
+		return ""
+	}
+	var params uintptr
+	var dir struct { // UNICODE_STRING
+		size, max uint16
+		text      uintptr
+	}
+	if windows.ReadProcessMemory(h, info[1]+unsafe.Offsetof(windows.PEB{}.ProcessParameters), (*byte)(unsafe.Pointer(&params)), unsafe.Sizeof(params), nil) != nil || params == 0 {
+		return ""
+	}
+	if windows.ReadProcessMemory(h, params+unsafe.Offsetof(windows.RTL_USER_PROCESS_PARAMETERS{}.CurrentDirectory), (*byte)(unsafe.Pointer(&dir)), unsafe.Sizeof(dir), nil) != nil || dir.size < 2 {
+		return ""
+	}
+	buf := make([]uint16, dir.size/2)
+	if windows.ReadProcessMemory(h, dir.text, (*byte)(unsafe.Pointer(&buf[0])), uintptr(len(buf))*2, nil) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
 }
 
 // gameWindow tells whether Minecraft from this install shows a window.
 func gameWindow(root string) bool {
-	return windowOf(func(p string) bool { return isGame(root, p) })
+	return windowOf(func(pid uint32, p string) bool { return isGame(root, pid, p) })
 }
 
-// eachGame calls f with every Java that was started from this install.
+// eachGame calls f with every Java that runs the game of this install.
 func eachGame(root string, access uint32, f func(windows.Handle)) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -393,14 +432,14 @@ func eachGame(root string, access uint32, f func(windows.Handle)) {
 		}
 		buf := make([]uint16, 1024)
 		l := uint32(len(buf))
-		if windows.QueryFullProcessImageName(h, 0, &buf[0], &l) == nil && isGame(root, windows.UTF16ToString(buf[:l])) {
+		if windows.QueryFullProcessImageName(h, 0, &buf[0], &l) == nil && isGame(root, e.ProcessID, windows.UTF16ToString(buf[:l])) {
 			f(h)
 		}
 		windows.CloseHandle(h)
 	}
 }
 
-// gameSince is when the newest Java of this install was started.
+// gameSince is when the newest Java that runs this game was started.
 func gameSince(root string) (at time.Time) {
 	eachGame(root, 0, func(h windows.Handle) {
 		var c, x, k, u windows.Filetime
@@ -424,7 +463,7 @@ func endGame(root string) {
 	procCache.mu.Unlock()
 }
 
-func windowOf(match func(path string) bool) bool {
+func windowOf(match func(pid uint32, path string) bool) bool {
 	e := &enumWindows
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -443,7 +482,7 @@ func windowOf(match func(path string) bool) bool {
 			l := uint32(len(buf))
 			err = windows.QueryFullProcessImageName(p, 0, &buf[0], &l)
 			windows.CloseHandle(p)
-			if err == nil && enumWindows.match(windows.UTF16ToString(buf[:l])) {
+			if err == nil && enumWindows.match(pid, windows.UTF16ToString(buf[:l])) {
 				enumWindows.found = true
 				return 0
 			}

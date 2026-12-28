@@ -31,6 +31,9 @@ type Settings struct {
 	Testing         bool   `json:"testing,omitempty"`        // use the separate copy for test versions
 	NoBackup        bool   `json:"noBackup,omitempty"`       // do not back up worlds before the pack changes
 	Modern          *bool  `json:"modern,omitempty"`         // unset means yes
+	ModernJava      string `json:"modernJava,omitempty"`     // which Java to download for LWJGL3ify; unset means the newest
+	ModernPath      string `json:"modernPath,omitempty"`     // the player's own Java for LWJGL3ify, instead of a downloaded one
+	JavaPath        string `json:"javaPath,omitempty"`       // the player's own Java 8
 	DisclaimerShown bool   `json:"-"`
 }
 
