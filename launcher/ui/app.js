@@ -741,6 +741,18 @@ pages.branches = () => plate('Testing settings', S.version ? null : 'Pick what y
   })));
 
 // ---- settings ----
+const JAVAS = ['25', '21']; // the first is the default
+const setJava = async q => { try { await api('java', q); } catch (e) { toast(e.message, true); } S = await api('state').catch(() => S); draw(); };
+const argsBox = () => {
+  const own = h('p.dim', { style: 'margin:6px 0 0;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text' });
+  const tell = () => { own.replaceChildren(S.settings.extraJavaArgs.trim() ? 'Used together with:' : 'Default:', ...S.javaArgs.split(' ').flatMap(x => [' ', h('span', { style: 'white-space:nowrap' }, x)])); };
+  tell();
+  return h('div', h('h2', 'Java arguments'), h('p.dim', { style: 'margin:4px 0 6px' }, 'Yours are added after the default ones. Leave this empty unless you know what you are adding.'),
+    h('input', { id: 'ja', type: 'text', value: S.settings.extraJavaArgs, 'aria-label': 'Java arguments', style: 'width:100%', onchange: async e => { await setOpt('extraJavaArgs', e.target.value); S = await api('state').catch(() => S); tell(); } }), own);
+};
+const javaPath = (title, path, modern) => h('div', { style: 'margin-top:8px' }, h('div', title), h('div.tools', { style: 'margin-top:4px' },
+  h('input', { type: 'text', value: path || '', placeholder: 'Downloaded by the launcher', 'aria-label': title, style: 'flex:1', disabled: busy() || S.playing, onchange: e => setJava({ modern, path: e.target.value }) }),
+  h('button.btn.small', { disabled: busy() || S.playing, onclick: () => setJava({ modern, pick: true }) }, 'Pick a folder')));
 let others = null, bring = { worlds: true, mods: true, settings: true, packs: true };
 pages.settings = () => {
   const s = S.settings, max = Math.max(4096, Math.min(16384, Math.floor(S.totalRam * .75 / 512) * 512));
@@ -750,7 +762,7 @@ pages.settings = () => {
   return plate('Settings', null, null,
     h('div', h('h2', 'Memory for the game'), h('div', { style: 'display:flex;gap:16px;align-items:center;margin-top:6px' }, h('input', { type: 'range', min: 2048, max, step: 512, value: Math.min(s.ram, max), 'aria-label': 'Memory', oninput: e => { out.textContent = gb(+e.target.value); hint.textContent = tip(+e.target.value); }, onchange: e => setOpt('ram', +e.target.value) }), out), hint),
     S.testing ? null : toggle('Low-end PC mode', (S.totalRam < 9000 ? 'Recommended for this computer. ' : '') + 'Shorter view, simple graphics, no shaders, no clouds, few particles, 60 FPS limit and less memory. Turning it off puts your own settings back.', !!S.low, tryit(async v => { try { await api('lowend', { on: v }); toast(v ? 'Low-end PC mode is on.' : 'Your own settings are back.'); } finally { S = await api('state'); draw(); } }), busy() || S.playing || S.engine),
-    toggle('Modern Java (LWJGL3ify)', 'Runs the game on Java 21, which is usually smoother. Turn it off if the game does not start.', s.modern !== false, setModern, busy() || S.playing),
+    toggle('Modern Java (LWJGL3ify)', 'Runs the game on a newer Java, which is usually smoother. Turn it off if the game does not start.', s.modern !== false, setModern, busy() || S.playing),
     boot.mac || boot.linux ? null : toggle('Borderless full screen', s.modern === false ? 'Needs Modern Java.' : 'Press F11 in the game to leave it.', !!S.borderless && s.modern !== false, tryit(async v => { try { await api('borderless', { on: v }); S.borderless = v; } finally { draw(); } }), busy() || S.playing || s.modern === false),
     h('div', h('h2', { style: 'margin-bottom:6px' }, 'When the game starts'), h('div.pick', [['minimize', 'Minimize launcher'], ['stay', 'Leave it open'], ['close', 'Close it']].map(([k, t]) => h('button', { 'aria-pressed': String(s.onLaunch === k), onclick: async () => { await setOpt('onLaunch', k); draw(); } }, t)))),
     h('div', h('h2', { style: 'margin-bottom:6px' }, 'Background picture changes every'), h('div.pick', [10, 20, 30, 60].map(n => h('button', { 'aria-pressed': String(s.slideSeconds === n), onclick: async () => { await setOpt('slideSeconds', n); slideAgain(); draw(); } }, n + ' seconds')))),
@@ -763,7 +775,12 @@ pages.settings = () => {
         h('form.tools', { onsubmit: e => { e.preventDefault(); tryit(async () => { others = others.concat(await api('others?path=' + encodeURIComponent($('#op').value))); draw(); })(); } }, h('input', { id: 'op', type: 'text', placeholder: 'Or paste its folder path', 'aria-label': 'Folder path', style: 'flex:1' }), h('button.btn', 'Look there'))]),
     S.testing ? null : h('div', h('h2', { style: 'margin-bottom:8px' }, 'Mod config'), h('button.btn', { onclick: () => { cMod = cHits = cRec = null; cQ = ''; cOnly = false; go('config'); } }, 'Change mod config settings')),
     h('div', h('h2', { style: 'margin-bottom:8px' }, 'Folders'), h('div.tools', [['game', 'Game'], ['mods', 'Mods'], ['shaderpacks', 'Shaders'], ['resourcepacks', 'Resource packs'], ['screenshots', 'Screenshots'], ['crash-reports', 'Crash reports'], ['log', 'Launcher log']].map(([k, t]) => h('button.btn.small', { onclick: () => open(k) }, t)))),
-    h('div', h('h2', 'Java arguments'), h('p.dim', { style: 'margin:4px 0 6px' }, 'Leave this empty unless you know what you are adding.'), h('input', { id: 'ja', type: 'text', value: s.extraJavaArgs, 'aria-label': 'Java arguments', style: 'width:100%', onchange: e => setOpt('extraJavaArgs', e.target.value) })),
+    s.modern === false ? null : h('div', h('h2', { style: 'margin-bottom:6px' }, 'Java version for LWJGL3ify'), h('div.pick', JAVAS.map(v => h('button', { 'aria-pressed': String(!s.modernPath && (s.modernJava || JAVAS[0]) === v), disabled: busy() || S.playing, onclick: () => setJava({ version: v }) }, 'Java ' + v))),
+      s.modernPath ? h('p.dim', 'Your own Java below is used. Pick a version to go back to a downloaded one.') : null),
+    h('div', h('h2', 'Your own Java'), h('p.dim', { style: 'margin:4px 0 6px' }, 'Leave these empty to use the Java that the launcher downloads.'),
+      s.modern === false ? null : javaPath('For LWJGL3ify, Java 17 or newer', s.modernPath, true),
+      javaPath(s.modern === false ? 'Java 8, runs the game' : 'Java 8, only starts the newer one', s.javaPath, false)),
+    argsBox(),
     h('div', h('h2', { style: 'margin-bottom:8px' }, 'Testing'),
       toggle('Testing mode', S.testing ? S.version ? 'You are on test version ' + S.version + '.' : 'Nothing picked yet.' : 'Play test versions in a separate copy, with its own worlds.', !!S.testing, setTesting, busy() || S.playing || S.engine),
       testing && testing.have && !S.testing ? h('div.tools', { style: 'margin-top:8px' }, h('button.link', { disabled: busy() || S.playing || S.engine, onclick: tryit(async () => { if (await dialog('Delete the testing copy?', h('p', (testing.count ? 'This also deletes the ' + plural(testing.count, 'world') + ' in it. ' : '') + 'Your regular game is not touched. You can set up a new testing copy at any time.'), [['Cancel', false, 'main'], ['Delete it', true]])) await api('testing/delete', {}); }) }, 'Delete the testing copy')) : null),

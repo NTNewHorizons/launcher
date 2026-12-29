@@ -44,11 +44,12 @@ func init() {
 		return nil
 	}
 	javaBuilds["8"] = struct{ url, sum string }{"https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_mac_hotspot_8u514b01.tar.gz", "5690d86985a82616ce20befdf9d8d920460acca63e2eeacd37b5fff0b8b2c734"}
-	arch, sum := "x64", "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0"
+	arch, sum, sum25 := "x64", "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0", "fac7e81bba96b45cfc3381dbc8bbca6ffd129e3e30aed70493245b61dde7d639"
 	if runtime.GOARCH == "arm64" { // Java 8 has no such build and runs through Rosetta
-		arch, sum = "aarch64", "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
+		arch, sum, sum25 = "aarch64", "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260", "70adbb3ce5cf924c8b60dd84272fdd5fba6d021014aa0c1f5cf66a198bd270c5"
 	}
 	javaBuilds["21"] = struct{ url, sum string }{"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_" + arch + "_mac_hotspot_21.0.13.1_2.tar.gz", sum}
+	javaBuilds["25"] = struct{ url, sum string }{"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_" + arch + "_mac_hotspot_25.0.5.1_2.tar.gz", sum25}
 }
 
 func userHome() string {
@@ -268,7 +269,7 @@ type proc struct {
 	game bool
 }
 
-// procs lists what runs from this install: its Java is the game, anything from the engine folder is the engine.
+// procs lists what runs from this install: Java in its folder or in the game's is the game, anything from the engine folder is the engine.
 func procs(root string) (l []proc) {
 	if root == "" {
 		return
@@ -285,8 +286,12 @@ func procs(root string) (l []proc) {
 			continue
 		}
 		exe = strings.TrimSpace(exe)
+		cwd := ""
+		if filepath.Base(exe) == javaFile && !strings.HasPrefix(exe, filepath.Join(root, "java")+"/") {
+			cwd = cwdOf(id)
+		}
 		for _, r := range roots {
-			if strings.HasPrefix(exe, filepath.Join(r, "java")+"/") {
+			if strings.HasPrefix(exe, filepath.Join(r, "java")+"/") || strings.HasPrefix(cwd, filepath.Join(r, "instances")+"/") {
 				l = append(l, proc{pid, true})
 				break
 			} else if strings.HasPrefix(exe, filepath.Join(r, "engine")+"/") {
@@ -296,6 +301,17 @@ func procs(root string) (l []proc) {
 		}
 	}
 	return
+}
+
+// cwdOf is the folder a program works in. The game works in its own folder, whichever Java runs it.
+func cwdOf(pid string) string {
+	b, _ := exec.Command("/usr/sbin/lsof", "-a", "-p", pid, "-d", "cwd", "-Fn").Output()
+	for _, l := range strings.Split(string(b), "\n") {
+		if p, ok := strings.CutPrefix(l, "n"); ok {
+			return p
+		}
+	}
+	return ""
 }
 
 var procCache struct {

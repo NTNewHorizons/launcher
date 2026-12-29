@@ -26,7 +26,7 @@ func TestMacPrograms(t *testing.T) {
 	if b, err := exec.Command(a.engineExe(), "--version").CombinedOutput(); err != nil {
 		t.Errorf("freesm: %v %s", err, b)
 	}
-	for _, v := range []string{"8", "21"} {
+	for _, v := range []string{"8", "21", "25"} {
 		if err := a.ensureJava(context.Background(), &Task{}, v); err != nil {
 			t.Error(err)
 		} else if b, err := exec.Command(a.javaExe(v), "-version").CombinedOutput(); err != nil {

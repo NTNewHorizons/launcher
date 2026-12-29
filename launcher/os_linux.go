@@ -31,6 +31,7 @@ func init() {
 	}
 	javaBuilds["8"] = struct{ url, sum string }{"https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_linux_hotspot_8u514b01.tar.gz", "b3e38dc60261a548fe83d297bf6faf7880f1b84f7d48e5741f3c6f3c3021cd4d"}
 	javaBuilds["21"] = struct{ url, sum string }{"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"}
+	javaBuilds["25"] = struct{ url, sum string }{"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz", "2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf"}
 }
 
 func userHome() string {
@@ -303,7 +304,7 @@ type proc struct {
 	game bool
 }
 
-// procs lists what runs from this install: its Java is the game, anything from the engine folder is the engine.
+// procs lists what runs from this install: Java in its folder or in the game's is the game, anything from the engine folder is the engine.
 func procs(root string) (l []proc) {
 	if root == "" {
 		return
@@ -321,7 +322,12 @@ func procs(root string) (l []proc) {
 		if err != nil {
 			continue
 		}
-		if strings.HasPrefix(x, filepath.Join(root, "java")+"/") {
+		x = strings.TrimSuffix(x, " (deleted)") // it was updated while it runs
+		cwd := ""
+		if filepath.Base(x) == javaFile {
+			cwd, _ = os.Readlink(filepath.Join("/proc", e.Name(), "cwd"))
+		}
+		if strings.HasPrefix(x, filepath.Join(root, "java")+"/") || strings.HasPrefix(cwd, filepath.Join(root, "instances")+"/") {
 			l = append(l, proc{pid, true})
 		} else if strings.HasPrefix(x, filepath.Join(root, "engine")+"/") {
 			l = append(l, proc{pid, false})
